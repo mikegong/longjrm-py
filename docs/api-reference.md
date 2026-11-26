@@ -105,8 +105,9 @@ result = db.select(table, columns=None, where=None, options=None)
 | `options` | `dict` | `None` | Query options: `group_by`, `order_by` (lists of SQL expressions), `limit`, `offset` (ints ≥ 0; SQL Server needs `order_by` with `offset`), `dynamic_param`. Omitted entirely, `limit` defaults to the configured `data_fetch_limit`. |
 
 `limit` and `offset` that are not non-negative ints raise `TypeError` / `ValueError`
-before the query runs. `columns`, `group_by` and `order_by` are joined into the SQL
-as written — fill them from code, never from a request.
+before the query runs. Only values in `where` are bound; the table, `columns`,
+`group_by`, `order_by` and the keys of `where` (column names and operators) are
+joined into the SQL as written — fill them from code, never from a request.
 
 **Where Condition Formats:**
 ```python

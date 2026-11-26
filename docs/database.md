@@ -509,12 +509,15 @@ Db2), and `TOP n` or `OFFSET m ROWS FETCH ...` (SQL Server). MySQL and SQLite
 have no OFFSET without LIMIT, so an offset alone is sent with their "no upper
 bound" LIMIT.
 
-> **What may come from a request.** `limit` and `offset` are written into the
-> SQL text, so anything but a non-negative integer raises `TypeError` /
+> **What may come from a request.** Only values: the values in `where` and
+> `data` are bound as parameters. `limit` and `offset` are written into the SQL
+> text, so anything but a non-negative integer raises `TypeError` /
 > `ValueError` before the query runs; a request parameter is safe there once
-> converted with `int()`. `columns`, `group_by` and `order_by` are SQL joined
-> into the statement as written: fill them from code, and map a user's choice
-> of sort onto a fixed list rather than passing it through.
+> converted with `int()`. Every name is SQL joined into the statement as
+> written — the table, `columns`, `group_by`, `order_by`, and the *keys* of
+> `where` (column names and operators): fill them from code, and map what a
+> client chooses (a sort, a set of fields, a filter) onto names you wrote,
+> as the GraphQL-style examples below do.
 
 ### Database-Specific Select Examples
 
@@ -872,7 +875,15 @@ def search_products(db, filters):
     # Tag filtering (array contains)
     if filters.get("tags"):
         where_conditions["tags"] = {"LIKE": f"%{filters['tags']}%"}
-    
+
+    # The client picks a sort by name; the SQL behind each name is written here.
+    # order_by is joined into the statement as is, so it never comes from the request.
+    sorts = {
+        "rating": ["average_rating DESC", "price ASC"],
+        "price_low": ["price ASC", "id"],
+        "price_high": ["price DESC", "id"],
+    }
+
     return db.select(
         table="products",
         columns=[
@@ -882,8 +893,9 @@ def search_products(db, filters):
         ],
         where=where_conditions,
         options={
-            "limit": filters.get("limit", 50),
-            "order_by": filters.get("sort", ["average_rating DESC", "price ASC"])
+            "limit": min(int(filters.get("limit", 50)), 100),
+            "offset": int(filters.get("offset", 0)),
+            "order_by": sorts.get(filters.get("sort"), sorts["rating"])
         }
     )
 
@@ -897,7 +909,8 @@ search_filters = {
     "brands": ["Apple", "Samsung", "Sony"],
     "tags": "wireless",
     "limit": 25,
-    "sort": ["price ASC"]
+    "offset": 50,                 # third page of 25
+    "sort": "price_low"
 }
 
 products = search_products(db, search_filters)
@@ -1066,6 +1079,7 @@ where = {
         "placeholder": "Y"                                 # Parameter binding control
     }
 }
+```
 
 ### GraphQL Resolver Pattern
 
@@ -1073,18 +1087,31 @@ Implement GraphQL-like resolvers using LongJRM's single-function querying:
 
 ```python
 class ProductResolver:
+    # What a client may ask for. columns and order_by are joined into the SQL as
+    # written, so the request only ever chooses among these.
+    FIELDS = {"id", "name", "description", "price", "category", "image_url", "created_at"}
+    ORDER_BY = {
+        "NEWEST": ["created_at DESC", "id DESC"],
+        "PRICE_ASC": ["price ASC", "id"],
+        "PRICE_DESC": ["price DESC", "id"],
+    }
+
     def __init__(self, db):
         self.db = db
-    
+
+    def fields(self, args):
+        return [f for f in args.get("fields", []) if f in self.FIELDS] or ["id", "name"]
+
     def resolve_products(self, args):
         """GraphQL-style product resolver"""
         return self.db.select(
             table="products",
-            columns=args.get("fields", ["*"]),
+            columns=self.fields(args),
             where=self.build_where_from_args(args),
             options={
-                "limit": args.get("first", 50),
-                "order_by": args.get("orderBy", ["created_at DESC"])
+                "limit": min(int(args.get("first", 50)), 100),
+                "offset": int(args.get("skip", 0)),
+                "order_by": self.ORDER_BY[args.get("orderBy", "NEWEST")]   # an enum in the schema
             }
         )
     
@@ -1092,7 +1119,7 @@ class ProductResolver:
         """Single product resolver with related data"""
         product = self.db.select(
             table="products",
-            columns=args.get("fields", ["*"]),
+            columns=self.fields(args),
             where={"id": product_id}
         )
         
@@ -1142,13 +1169,13 @@ class ProductResolver:
 # Usage like GraphQL
 resolver = ProductResolver(db)
 
-# Query like: products(category: "electronics", priceRange: {min: 100, max: 500}, first: 20)
+# Query like: products(category: "electronics", priceRange: {min: 100, max: 500}, first: 20, orderBy: PRICE_ASC)
 products = resolver.resolve_products({
     "category": "electronics",
     "priceRange": {"min": 100, "max": 500},
     "first": 20,
     "fields": ["id", "name", "price", "image_url"],
-    "orderBy": ["price ASC"]
+    "orderBy": "PRICE_ASC"
 })
 
 # Query like: product(id: 123) { name, price, reviews, variants }
@@ -1161,45 +1188,44 @@ product = resolver.resolve_product(123, {
 ### Performance Optimization for GraphQL-Style Queries
 
 ```python
+# What a client may query, per table. Table, column and operator names are
+# joined into the SQL as written -- only WHERE values are bound -- so every
+# name in the statement comes from here, never from query_spec.
+QUERYABLE = {
+    "products": {
+        "fields": {"id", "name", "price", "status", "category", "created_at"},
+        "order_by": {"newest": ["created_at DESC", "id DESC"], "price": ["price ASC", "id"]},
+    },
+}
+OPERATORS = {"=", "!=", ">", ">=", "<", "<=", "IN", "LIKE"}
+
 def optimized_graphql_query(db, query_spec):
     """
-    Optimized GraphQL-style query with performance considerations
+    GraphQL-style query with performance limits: the client names a table,
+    fields, filters and a sort, and only its values reach the database as data.
     """
-    
-    # Field selection optimization
-    selected_fields = query_spec.get("fields", ["*"])
-    if len(selected_fields) > 10:
-        # Limit field selection for performance
-        selected_fields = selected_fields[:10]
-    
-    # Condition optimization
-    where_conditions = query_spec.get("where", {})
-    
-    # Use indexed fields first for better performance
-    indexed_conditions = {}
-    other_conditions = {}
-    
-    indexed_fields = ["id", "status", "created_at", "category", "user_id"]
-    
-    for field, condition in where_conditions.items():
-        if field in indexed_fields:
-            indexed_conditions[field] = condition
-        else:
-            other_conditions[field] = condition
-    
-    # Combine conditions with indexed fields first
-    optimized_where = {**indexed_conditions, **other_conditions}
-    
-    # Limit optimization
-    limit = min(query_spec.get("limit", 100), 1000)  # Cap at 1000 for performance
-    
+    spec = QUERYABLE[query_spec["table"]]        # an unknown table is a KeyError, not SQL
+
+    # Field selection, capped at 10 for performance
+    selected_fields = [f for f in query_spec.get("fields", []) if f in spec["fields"]][:10] or ["id"]
+
+    # Filters: keep known columns and operators; their values are bound
+    where_conditions = {}
+    for field, condition in query_spec.get("where", {}).items():
+        if field not in spec["fields"]:
+            raise ValueError(f"cannot filter on {field!r}")
+        if isinstance(condition, dict) and not set(condition) <= OPERATORS:
+            raise ValueError(f"unsupported operator in {condition!r}")
+        where_conditions[field] = condition
+
     return db.select(
         table=query_spec["table"],
         columns=selected_fields,
-        where=optimized_where,
+        where=where_conditions,
         options={
-            "limit": limit,
-            "order_by": query_spec.get("orderBy", ["created_at DESC"])
+            "limit": min(int(query_spec.get("limit", 100)), 1000),  # Cap at 1000 for performance
+            "offset": int(query_spec.get("offset", 0)),
+            "order_by": spec["order_by"][query_spec.get("orderBy", "newest")]
         }
     )
 ```
