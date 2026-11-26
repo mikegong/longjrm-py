@@ -12,6 +12,7 @@ import re
 import datetime
 import functools
 import logging
+import operator
 import traceback
 import warnings
 from abc import ABC, abstractmethod
@@ -88,6 +89,46 @@ def rows_alias(**mapping):
             return result
         return wrapper
     return decorator
+
+
+def _row_count(name, value):
+    """Validate a select's ``limit`` / ``offset``; ``None`` reads as 0 (no clause).
+
+    Both are rendered into the SQL text rather than bound -- the row-limiting
+    syntax of several engines does not take a placeholder -- so nothing but a
+    non-negative integer may get there. ``"10; drop table t"`` arriving from a
+    request parameter would otherwise be injected verbatim. ``bool`` is refused
+    although it is an ``int``: ``limit=True`` is a mistake, not a request for one row.
+    """
+    if value is None:
+        return 0
+    if isinstance(value, bool):
+        raise TypeError(f"{name} must be an int, got bool")
+    try:
+        count = operator.index(value)        # any integral type (int, numpy ints), never float/str
+    except TypeError:
+        raise TypeError(f"{name} must be an int, got {type(value).__name__}") from None
+    if count < 0:
+        raise ValueError(f"{name} must be >= 0, got {count}")
+    return count
+
+
+def _sql_list(name, value):
+    """Validate a list of SQL fragments (``group_by``, ``order_by``, ``return_columns``).
+
+    These are trusted SQL written by the calling code, joined into the statement
+    as-is -- never values from a request. A bare string is refused: joining it
+    would splice its characters (``"name"`` -> ``n, a, m, e``).
+    """
+    if value is None:
+        return []
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        raise TypeError(f"{name} must be a list of SQL expressions, got {type(value).__name__}")
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise TypeError(f"{name} entries must be non-empty strings, got {item!r}")
+    return list(value)
+
 
 class Db(ABC):
     """
@@ -231,17 +272,34 @@ class Db(ABC):
     
     def supports_returning(self):
         """
-        Return True if database supports RETURNING clause. 
-        Default is False. Subclasses (like Postgres) can override.
+        Return True if INSERT and UPDATE can hand back the rows they wrote
+        (``return_columns``). Default is False. The engines that override it
+        spell it their own way: PostgreSQL ``RETURNING``, DB2
+        ``SELECT ... FROM FINAL TABLE (...)``, SQL Server ``OUTPUT inserted.*``.
         """
         return False
-    
+
     def get_returning_clause(self, columns):
         """
-        Get the RETURNING clause for INSERT statements.
+        Get the RETURNING clause appended to INSERT and UPDATE statements.
         Default implementation returns empty string. Subclasses supporting RETURNING (like Postgres) can override.
         """
         return ""
+
+    def _check_return_columns(self, return_columns, statement):
+        """Validate ``return_columns`` for ``statement`` before any DB work.
+
+        Returns the columns as a list ([] when none were asked for). On an engine
+        that cannot return rows it raises ``NotImplementedError`` rather than run
+        the statement without them: the write would still happen and the caller
+        would be told no row was written.
+        """
+        columns = _sql_list("return_columns", return_columns)
+        if columns and not self.supports_returning():
+            raise NotImplementedError(
+                f"{type(self).__name__} cannot return columns from {statement}; "
+                f"call it without return_columns and read the rows back with select()")
+        return columns
 
     def bulk_load(self, table, load_info=None, *, command=None):
         """
@@ -386,6 +444,18 @@ class Db(ABC):
     def select(self, table, columns=None, where=None, options=None):
         """
         Execute SELECT query.
+
+        ``options`` keys:
+            group_by: list of SQL expressions for GROUP BY.
+            order_by: list of SQL expressions for ORDER BY.
+            limit:  int >= 0; 0 means no limit. When ``options`` is omitted
+                    altogether, the configured ``data_fetch_limit`` applies.
+            offset: int >= 0; rows to skip. SQL Server requires ``order_by``
+                    with it; Spark needs 3.4+.
+            dynamic_param: 'N' inlines WHERE values instead of binding them.
+
+        ``columns``, ``group_by`` and ``order_by`` are SQL written by the calling
+        code and are joined into the statement as-is; never fill them from a request.
         """
         select_query, arr_values = self._select_constructor(table, columns, where, options)
         return self.query(select_query, arr_values)
@@ -410,19 +480,52 @@ class Db(ABC):
             inline = True
 
         str_where, arr_values = sql_utils.where_parser(where, self.placeholder, inline=inline)
-        str_order = ' order by ' + ', '.join(options.get('order_by', [])) if options.get('order_by') else ''
-        limit = options.get('limit')
-        
-        select_query = self._construct_select_sql(table, str_column, str_where, str_order, limit)
+        group_by = _sql_list('group_by', options.get('group_by'))
+        order_by = _sql_list('order_by', options.get('order_by'))
+        str_group = ' group by ' + ', '.join(group_by) if group_by else ''
+        str_order = ' order by ' + ', '.join(order_by) if order_by else ''
+        limit = _row_count('limit', options.get('limit'))
+        offset = _row_count('offset', options.get('offset'))
+
+        select_query = self._construct_select_sql(table, str_column, str_where, str_group, str_order,
+                                                  limit, offset)
         return select_query, arr_values
 
-    def _construct_select_sql(self, table, str_column, str_where, str_order, limit):
+    def _construct_select_sql(self, table, str_column, str_where, str_group, str_order, limit, offset):
         """
         Construct final SELECT SQL string.
-        Can be overridden by subclasses (e.g. SqlServer uses TOP instead of LIMIT).
+
+        The statement is the same on every engine except for how rows are
+        limited, which is the one dialect hook: override ``_paging_clauses``,
+        not this method.
         """
-        str_limit = '' if not limit or limit == 0 else ' limit ' + str(limit)
-        return "select " + str_column + " from " + table + str_where + str_order + str_limit
+        prefix, suffix = self._paging_clauses(limit, offset, ordered=bool(str_order))
+        return f"select {prefix}{str_column} from {table}{str_where}{str_group}{str_order}{suffix}"
+
+    # Engines whose LIMIT cannot be left out when OFFSET is given set this to
+    # their "no upper bound" value (MySQL, SQLite).
+    _limit_all = None
+
+    def _paging_clauses(self, limit, offset, ordered):
+        """
+        Row-limiting SQL of a select, as ``(prefix, suffix)``: ``prefix`` goes
+        right after SELECT, ``suffix`` at the very end.
+
+        ``limit`` and ``offset`` are validated non-negative ints, 0 meaning "no
+        clause"; ``ordered`` says whether the statement has an ORDER BY, for
+        engines that require one with OFFSET. This default is the LIMIT / OFFSET
+        form of PostgreSQL, MySQL, SQLite and Spark (3.4+ for OFFSET).
+        """
+        if offset and not limit and self._limit_all is not None:
+            limit = self._limit_all
+        suffix = (f" limit {limit}" if limit else "") + (f" offset {offset}" if offset else "")
+        return "", suffix
+
+    @staticmethod
+    def _fetch_first_clause(limit, offset):
+        """SQL:2008 row limiting, ``OFFSET m ROWS FETCH FIRST n ROWS ONLY``, either part optional."""
+        return ((f" OFFSET {offset} ROWS" if offset else "")
+                + (f" FETCH FIRST {limit} ROWS ONLY" if limit else ""))
 
     def _prepare_sql(self, sql, arr_values):
         """
@@ -898,18 +1001,26 @@ class Db(ABC):
             data: JSON data - either:
                   - Single record: {"col1": "val1", "col2": "val2"}
                   - Multiple records: [{"col1": "val1"}, {"col1": "val2"}]
-            return_columns: optional list of columns to return from inserted records
+            return_columns: optional list of columns to return from the inserted
+                  record (single record only; engines where supports_returning())
             bulk_size: number of records per batch for bulk inserts (default 1000)
         Returns:
-            On success, dict with status (0), message, data (empty), and count (affected rows).
+            On success, dict with status (0), message, data (the returned rows when
+            return_columns is given, else empty), and count (affected rows).
         Raises:
+            NotImplementedError: return_columns on an engine without RETURNING
+                  support, or with a list of records; raised before any DB work.
             Exception: the underlying driver error if the insert fails.
         """
-        if return_columns is None:
-            return_columns = []
-            
+        return_columns = self._check_return_columns(return_columns, "INSERT")
+
         # Handle both single record and bulk insert
         if isinstance(data, list):
+            if return_columns:
+                # executemany hands back no rows on any engine: running it anyway
+                # would report the insert with nothing in "data".
+                raise NotImplementedError(
+                    "return_columns cannot be used with a list of records; insert them one at a time")
             return self._bulk_insert(table, data, return_columns, bulk_size)
         else:
             return self._single_insert(table, data, return_columns)
@@ -1118,16 +1229,24 @@ class Db(ABC):
                 cur.close()
 
     @rows_alias(count="rows_updated")
-    def update(self, table, data, where=None):
+    def update(self, table, data, where=None, return_columns=None):
         """
         Update data in JSON format to table
         Args:
             table: target table name
             data: JSON data with column-value pairs to update {"col1": "val1", "col2": "val2"}
             where: JSON where condition (optional)
+            return_columns: optional list of columns to return from the updated
+                  rows, as they are after the update (engines where supports_returning())
         Returns:
-            dictionary with status, message, data (empty), and count (affected rows)
+            dictionary with status, message, data (the updated rows when
+            return_columns is given, else empty), and count (affected rows)
+        Raises:
+            NotImplementedError: return_columns on an engine without RETURNING
+                  support; raised before any DB work.
         """
+        return_columns = self._check_return_columns(return_columns, "UPDATE")
+
         # Handle empty update data
         if not data:
             logger.warning("Update called with empty data - no operation performed")
@@ -1138,8 +1257,10 @@ class Db(ABC):
                 'count': 0
             }
         
-        # construct SQL and values, then use execute()
-        update_query, arr_values = self._update_constructor(table, data, where)
+        # construct SQL and values; returned rows come back through query()
+        update_query, arr_values = self._update_constructor(table, data, where, return_columns)
+        if return_columns:
+            return self.query(update_query, arr_values)
         return self.execute(update_query, arr_values)
 
     @rows_alias(count="rows_updated")
@@ -1232,13 +1353,14 @@ class Db(ABC):
         where_clause = ' AND '.join([f"{col} = {self.placeholder}" for col in key_columns])
         return f"UPDATE {table} SET {set_clause} WHERE {where_clause}"
 
-    def _update_constructor(self, table, data, where=None):
+    def _update_constructor(self, table, data, where=None, return_columns=None):
         """
         Construct SQL UPDATE statement from JSON data
         Args:
             table: target table name
             data: JSON data with column-value pairs to update
             where: JSON where condition (optional)
+            return_columns: validated columns to return (see _check_return_columns)
         Returns:
             tuple of (sql_query, values_array)
         """
@@ -1268,8 +1390,17 @@ class Db(ABC):
         # Combine update values and where values
         all_values = list_val + where_values
 
-        sql = f"UPDATE {table} SET {update_str}{where_str}"
+        sql = self._construct_update_sql(table, update_str, where_str, return_columns)
         return sql, all_values
+
+    def _construct_update_sql(self, table, str_set, str_where, return_columns):
+        """
+        Construct final UPDATE SQL string, the counterpart of _construct_insert_sql.
+        Overridden where returned columns need their own syntax (Db2, SQL Server);
+        placeholders stay in SET-then-WHERE order on every engine.
+        """
+        returning = self.get_returning_clause(return_columns) if return_columns else ""
+        return f"UPDATE {table} SET {str_set}{str_where}{returning}"
 
     @rows_alias(count="rows_deleted")
     def delete(self, table, where=None):

@@ -18,7 +18,11 @@ class MySQLDb(Db):
     - get_stream_cursor(): SSDictCursor for memory-efficient streaming
     - supports_returning(): MySQL doesn't support RETURNING clause
     """
-    
+
+    # MySQL has no OFFSET without LIMIT; its manual's idiom for "all remaining
+    # rows" is the largest BIGINT UNSIGNED.
+    _limit_all = 18446744073709551615
+
     def get_cursor(self):
         """Get a MySQL DictCursor for query execution."""
         return self.conn.cursor(pymysql.cursors.DictCursor)

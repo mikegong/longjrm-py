@@ -240,7 +240,33 @@ def test_sql_database_update(db_key, backend=PoolBackend.DBUTILS):
         assert verify_bob['data'][0]['age'] == 42
         
         print("SUCCESS: Bulk update (executemany) verified successfully")
-        
+
+        # Test 9: UPDATE handing back the rows it changed
+        print("\n--- Test 9: Update with return_columns ---")
+        returning_where = {"email": {"IN": ["john@updatetest.com", "jane@updatetest.com"]}}
+        if db.supports_returning():
+            result = db.update("test_users", {"status": "returned"}, returning_where,
+                               return_columns=["email", "status"])
+            print(f"Update with return_columns result: {result}")
+            rows = sorted((r["email"], r["status"]) for r in result["data"])
+            assert rows == [("jane@updatetest.com", "returned"), ("john@updatetest.com", "returned")], \
+                f"Should return both updated rows with their new status, got {rows}"
+            assert result["rows_updated"] == 2, "rows_updated should count the returned rows"
+
+            result = db.update("test_users", {"status": "x"}, {"email": "nonexistent@updatetest.com"},
+                               return_columns=["email"])
+            assert result["data"] == [] and result["rows_updated"] == 0, "No match: no rows returned"
+            print("SUCCESS: Update with return_columns test passed")
+        else:
+            try:
+                db.update("test_users", {"status": "returned"}, returning_where, return_columns=["email"])
+            except NotImplementedError as e:
+                print(f"SUCCESS: {db.database_type} refuses return_columns: {e}")
+            else:
+                raise AssertionError("return_columns must raise NotImplementedError where RETURNING is unsupported")
+            verify = db.select("test_users", ["status"], where=returning_where)
+            assert all(r["status"] != "returned" for r in verify["data"]), "A refused update must not run"
+
         print("\nSUCCESS: All SQL update tests completed successfully")
         
         # Clean up test data

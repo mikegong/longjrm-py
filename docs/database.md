@@ -481,10 +481,40 @@ result = db.select(
     where={"status": "active"},
     options={
         "limit": 50,              # Limit results (default: configured limit)
+        "offset": 100,            # Skip rows (paging)
         "order_by": ["name ASC", "created_at DESC"]  # Sort order
     }
 )
+
+# Grouping with aggregates
+result = db.select(
+    table="orders",
+    columns=["customer_id", "COUNT(*) AS n", "SUM(total) AS spent"],
+    where={"status": "paid"},
+    options={"group_by": ["customer_id"], "order_by": ["spent DESC"], "limit": 10}
+)
 ```
+
+| Option | Value | Notes |
+|--------|-------|-------|
+| `group_by` | list of SQL expressions | Rendered between WHERE and ORDER BY. |
+| `order_by` | list of SQL expressions | |
+| `limit` | int ≥ 0 | `0` means no limit. Leaving `options` out altogether applies the configured `data_fetch_limit`; passing `options` without `limit` does not. |
+| `offset` | int ≥ 0 | Rows to skip. SQL Server requires `order_by` with it; Spark needs 3.4+. |
+| `dynamic_param` | `'N'` | Inline WHERE values instead of binding them. |
+
+Each engine gets its own row-limiting syntax: `LIMIT n OFFSET m` (PostgreSQL,
+MySQL, SQLite, Spark), `OFFSET m ROWS FETCH FIRST n ROWS ONLY` (Oracle 12c+,
+Db2), and `TOP n` or `OFFSET m ROWS FETCH ...` (SQL Server). MySQL and SQLite
+have no OFFSET without LIMIT, so an offset alone is sent with their "no upper
+bound" LIMIT.
+
+> **What may come from a request.** `limit` and `offset` are written into the
+> SQL text, so anything but a non-negative integer raises `TypeError` /
+> `ValueError` before the query runs; a request parameter is safe there once
+> converted with `int()`. `columns`, `group_by` and `order_by` are SQL joined
+> into the statement as written: fill them from code, and map a user's choice
+> of sort onto a fixed list rather than passing it through.
 
 ### Database-Specific Select Examples
 
@@ -1489,7 +1519,11 @@ class DataService:
 
 ### Insert Operations
 
-Insert single records or multiple records with support for PostgreSQL RETURNING clause:
+Insert single records or multiple records. A single-record insert can hand back
+the inserted row (`return_columns`) on the engines whose `supports_returning()`
+is True — PostgreSQL (`RETURNING`), Db2 (`FINAL TABLE`) and SQL Server
+(`OUTPUT`). Elsewhere, and with a list of records, `return_columns` raises
+`NotImplementedError` before anything is written:
 
 ```python
 # Single record insert
@@ -1509,7 +1543,7 @@ records = [
 ]
 result = db.insert(table="users", data=records)
 
-# PostgreSQL RETURNING clause
+# Hand back the inserted row (PostgreSQL, Db2, SQL Server)
 result = db.insert(
     table="users",
     data={"name": "Alice", "email": "alice@example.com"},
@@ -1556,6 +1590,16 @@ result = db.update(
         "created_at": {">=": "2024-01-01"}
     }
 )
+
+# Hand back the updated rows as they are after the update
+# (PostgreSQL, Db2, SQL Server; NotImplementedError elsewhere)
+result = db.update(
+    table="jobs",
+    data={"status": "running"},
+    where={"status": "queued", "queue": "default"},
+    return_columns=["job_id", "status"]
+)
+claimed = [row["job_id"] for row in result["data"]]   # result["rows_updated"] == len(claimed)
 ```
 
 ### Delete Operations
@@ -1811,7 +1855,7 @@ class Db:
     def insert(self, table: str, data: Union[dict, list], return_columns: list = None) -> dict
     """Insert single record or multiple records"""
     
-    def update(self, table: str, data: dict, where: dict = None) -> dict
+    def update(self, table: str, data: dict, where: dict = None, return_columns: list = None) -> dict
     """Update records with WHERE conditions"""
     
     def delete(self, table: str, where: dict = None) -> dict

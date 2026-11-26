@@ -842,14 +842,16 @@ The test suite provides comprehensive coverage of all database operations:
   - Bulk record insertion
   - Error handling and edge cases
   - CURRENT keyword support
-  - PostgreSQL RETURNING clause support
+  - `return_columns` where the engine supports it, and its refusal elsewhere
 - **`select_test.py`**: SELECT query operations testing
   - Basic SELECT with WHERE conditions
   - Column selection and filtering
   - Complex query patterns
+  - GROUP BY, LIMIT / OFFSET paging, non-integer LIMIT refused
 - **`update_test.py`**: UPDATE operations testing
   - Single and batch record updates
   - Conditional updates with WHERE clauses
+  - `return_columns` where the engine supports it, and its refusal elsewhere
   - Cross-database compatibility
 - **`delete_test.py`**: DELETE operations testing
   - Conditional deletions
