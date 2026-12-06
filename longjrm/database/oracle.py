@@ -92,15 +92,9 @@ class OracleDb(Db):
             if cur:
                 cur.close()
 
-    def _construct_select_sql(self, table, str_column, str_where, str_order, limit):
-        """
-        Override to use FETCH FIRST syntax for Oracle (12c+).
-        """
-        str_limit = ''
-        if limit and limit > 0:
-            str_limit = f" FETCH FIRST {limit} ROWS ONLY"
-            
-        return f"select {str_column} from {table}{str_where}{str_order}{str_limit}"
+    def _paging_clauses(self, limit, offset, ordered):
+        """Oracle (12c+) limits rows with OFFSET ... ROWS FETCH FIRST ... ROWS ONLY."""
+        return "", self._fetch_first_clause(limit, offset)
 
     def _release_savepoint_sql(self, name):
         """Oracle has no RELEASE SAVEPOINT; a savepoint lasts until the transaction ends."""

@@ -230,10 +230,8 @@ class SparkDb(Db):
     def _single_insert(self, table, data, return_columns=None):
         """
         Insert a single row using parameterized query (if supported).
+        return_columns never reaches here: insert() refuses it on Spark.
         """
-        if return_columns:
-            logger.warning("Spark insert does not support return_columns")
-        
         if not data:
             return {"status": 0, "message": "No data to insert", "data": [], "count": 0}
         
@@ -301,11 +299,13 @@ class SparkDb(Db):
             logger.error(f"Spark bulk insert failed: {e}", exc_info=True)
             raise
     
-    def update(self, table, data, where=None):
+    def update(self, table, data, where=None, return_columns=None):
         """
         Update data in Delta Lake table.
-        Requires Delta Lake for UPDATE support.
+        Requires Delta Lake for UPDATE support. Delta's update returns no rows,
+        so return_columns raises NotImplementedError, as on other engines without it.
         """
+        self._check_return_columns(return_columns, "UPDATE")
         if not self._check_delta_support():
             # Error contract: raise rather than return status -1 — an unchecked
             # sentinel inside pool.transaction() would commit partial work.

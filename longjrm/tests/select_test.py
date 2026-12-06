@@ -372,6 +372,45 @@ def test_sql_database(db_key, backend=PoolBackend.DBUTILS):
             f"IN [Marketing, None] should match Marketing OR NULL rows, got {names}"
         print("SUCCESS: IN with None member test passed")
 
+        # Rows so far, by age: Eve 26, Alice 28, Diana 31, Bob 35, Charlie 42, Frank 50.
+        everyone = {"email": {"LIKE": "%@selecttest.com"}}
+
+        # Test 20: GROUP BY with an aggregate (NULL department left out: engines order NULL differently)
+        print("\n--- Test 20: GROUP BY ---")
+        result = db.select("test_users", ["department", "COUNT(*) AS n"],
+                           where={**everyone, "department": {"!=": None}},
+                           options={"group_by": ["department"], "order_by": ["department"]})
+        print(f"GROUP BY result: {result}")
+        counts = [(r["department"], int(r["n"])) for r in result["data"]]
+        assert counts == [("Engineering", 3), ("Marketing", 1), ("Sales", 1)], \
+            f"GROUP BY department should count 3/1/1, got {counts}"
+        print("SUCCESS: GROUP BY test passed")
+
+        # Test 21: OFFSET with LIMIT (a page from the middle)
+        print("\n--- Test 21: OFFSET + LIMIT ---")
+        result = db.select("test_users", ["name"], where=everyone,
+                           options={"order_by": ["age"], "limit": 2, "offset": 1})
+        names = [r["name"] for r in result["data"]]
+        assert names == ["Alice Johnson", "Diana Wilson"], f"limit 2 offset 1 by age, got {names}"
+        print("SUCCESS: OFFSET + LIMIT test passed")
+
+        # Test 22: OFFSET without LIMIT (the rest of the rows; MySQL and SQLite need a LIMIT spelled for it)
+        print("\n--- Test 22: OFFSET without LIMIT ---")
+        result = db.select("test_users", ["name"], where=everyone,
+                           options={"order_by": ["age"], "offset": 4})
+        names = [r["name"] for r in result["data"]]
+        assert names == ["Charlie Brown", "Frank Miller"], f"offset 4 by age, got {names}"
+        print("SUCCESS: OFFSET without LIMIT test passed")
+
+        # Test 23: limit and offset are rendered into the SQL, so only ints get there
+        print("\n--- Test 23: Non-integer LIMIT is refused ---")
+        try:
+            db.select("test_users", ["name"], where=everyone, options={"limit": "1; DROP TABLE test_users"})
+        except TypeError as e:
+            print(f"SUCCESS: refused before reaching the database: {e}")
+        else:
+            raise AssertionError("A string limit must raise TypeError")
+
         # Clean up test data
         cleanup_test_data(db)
     

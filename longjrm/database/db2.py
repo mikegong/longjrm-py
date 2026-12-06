@@ -35,18 +35,12 @@ class Db2Db(Db):
         return self.conn.cursor()
 
     def supports_returning(self):
-        """Db2 supports returning columns via SELECT ... FROM FINAL TABLE (INSERT ...)"""
+        """Db2 supports returning columns via SELECT ... FROM FINAL TABLE (INSERT / UPDATE ...)"""
         return True
-    
-    def _construct_select_sql(self, table, str_column, str_where, str_order, limit):
-        """
-        Override to use FETCH FIRST syntax for Db2 (LIMIT is not standard Db2 SQL).
-        """
-        str_limit = ''
-        if limit and limit > 0:
-            str_limit = f" FETCH FIRST {limit} ROWS ONLY"
 
-        return f"select {str_column} from {table}{str_where}{str_order}{str_limit}"
+    def _paging_clauses(self, limit, offset, ordered):
+        """Db2 limits rows with OFFSET ... ROWS FETCH FIRST ... ROWS ONLY (LIMIT is not standard Db2 SQL)."""
+        return "", self._fetch_first_clause(limit, offset)
 
     def _savepoint_sql(self, name):
         """Db2 requires the cursor-retention clause on SAVEPOINT."""
@@ -61,6 +55,15 @@ class Db2Db(Db):
             return f"SELECT {str_return} FROM FINAL TABLE (INSERT INTO {table} ({str_col}) VALUES {values_sql})"
         else:
             return f"INSERT INTO {table} ({str_col}) VALUES {values_sql}"
+
+    def _construct_update_sql(self, table, str_set, str_where, return_columns):
+        """
+        Db2 wrap syntax for returning columns: SELECT ... FROM FINAL TABLE (UPDATE ...)
+        """
+        update_sql = super()._construct_update_sql(table, str_set, str_where, None)
+        if return_columns:
+            return f"SELECT {', '.join(return_columns)} FROM FINAL TABLE ({update_sql})"
+        return update_sql
 
     def _build_upsert_clause(self, key_columns, update_columns, for_values=True):
         """Db2 uses MERGE INTO standard SQL for upserts."""

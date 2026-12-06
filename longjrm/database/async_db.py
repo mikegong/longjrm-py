@@ -136,9 +136,11 @@ class AsyncDb:
                 self._sync.insert, table, data, return_columns, bulk_size
             )
 
-    async def update(self, table, data, where=None):
+    async def update(self, table, data, where=None, return_columns=None):
         async with self._lock:
-            return await asyncio.to_thread(self._sync.update, table, data, where)
+            return await asyncio.to_thread(
+                self._sync.update, table, data, where, return_columns
+            )
 
     async def delete(self, table, where=None):
         async with self._lock:

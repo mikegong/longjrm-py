@@ -102,7 +102,12 @@ result = db.select(table, columns=None, where=None, options=None)
 | `table` | `str` | required | Table name |
 | `columns` | `list[str]` | `["*"]` | Columns to select |
 | `where` | `dict` | `None` | WHERE conditions |
-| `options` | `dict` | `None` | Query options (`limit`, `order_by`) |
+| `options` | `dict` | `None` | Query options: `group_by`, `order_by` (lists of SQL expressions), `limit`, `offset` (ints ≥ 0; SQL Server needs `order_by` with `offset`), `dynamic_param`. Omitted entirely, `limit` defaults to the configured `data_fetch_limit`. |
+
+`limit` and `offset` that are not non-negative ints raise `TypeError` / `ValueError`
+before the query runs. Only values in `where` are bound; the table, `columns`,
+`group_by`, `order_by` and the keys of `where` (column names and operators) are
+joined into the SQL as written — fill them from code, never from a request.
 
 **Where Condition Formats:**
 ```python
@@ -130,7 +135,7 @@ result = db.insert(table, data, return_columns=None, bulk_size=1000)
 |-----------|------|---------|-------------|
 | `table` | `str` | required | Table name |
 | `data` | `dict\|list[dict]` | required | Single record or list of records |
-| `return_columns` | `list[str]` | `None` | Columns to return (PostgreSQL only) |
+| `return_columns` | `list[str]` | `None` | Columns of the inserted record to return in `data`. Single record only, on engines where `supports_returning()` (PostgreSQL, Db2, SQL Server); otherwise raises `NotImplementedError` before any DB work |
 | `bulk_size` | `int` | `1000` | Batch size for bulk inserts |
 
 **Returns:**
@@ -143,7 +148,7 @@ result = db.insert(table, data, return_columns=None, bulk_size=1000)
 Update records with WHERE conditions.
 
 ```python
-result = db.update(table, data, where=None)
+result = db.update(table, data, where=None, return_columns=None)
 ```
 
 | Parameter | Type | Default | Description |
@@ -151,6 +156,7 @@ result = db.update(table, data, where=None)
 | `table` | `str` | required | Table name |
 | `data` | `dict` | required | Column-value pairs to update |
 | `where` | `dict` | `None` | WHERE conditions |
+| `return_columns` | `list[str]` | `None` | Columns of the updated rows, as they are after the update, to return in `data`. Engines where `supports_returning()` (PostgreSQL, Db2, SQL Server); otherwise raises `NotImplementedError` before any DB work |
 
 ##### delete()
 

@@ -143,23 +143,33 @@ def test_sql_database(db_key, backend=PoolBackend.DBUTILS):
         assert result["status"] == 0, "Bulk insert should succeed"
         assert result["count"] >= 3, "Bulk insert should affect at least 3 rows"
         
-        # Test 3: Insert with RETURNING (PostgreSQL only)
-        if db.database_type in ['postgres', 'postgresql']:
-            print("\n--- Test 3: Insert with RETURNING ---")
-            return_record = {
-                "name": "Charlie Green",
-                "email": "charlie@test.com",
-                "age": 32,
-                "metadata": {"department": "DevOps", "level": "Senior"},
-                "tags": ["devops", "kubernetes", "aws"]
-            }
-            
+        # Test 3: Insert with RETURNING (engines where supports_returning(); the rest refuse it)
+        print("\n--- Test 3: Insert with RETURNING ---")
+        return_record = {
+            "name": "Charlie Green",
+            "email": "charlie@test.com",
+            "age": 32,
+            "metadata": {"department": "DevOps", "level": "Senior"},
+            "tags": ["devops", "kubernetes", "aws"]
+        }
+        if db.supports_returning():
             result = db.insert("test_users", return_record, return_columns=["id", "name", "updated_at"])
             print(f"Insert with RETURNING result: {result}")
             assert result["status"] == 0, "RETURNING insert should succeed"
             assert result["count"] == 1, "RETURNING insert should affect exactly 1 row"
-            # Note: With execute method, RETURNING data is handled by database API, not returned in result
-        
+            assert result["data"][0]["name"] == "Charlie Green" and result["data"][0]["id"], \
+                "RETURNING insert should hand back the inserted row"
+        else:
+            # Running it without RETURNING would insert the row and report 0 rows inserted.
+            try:
+                db.insert("test_users", return_record, return_columns=["id"])
+            except NotImplementedError as e:
+                print(f"SUCCESS: {db.database_type} refuses return_columns: {e}")
+            else:
+                raise AssertionError("return_columns must raise NotImplementedError where RETURNING is unsupported")
+            assert not db.select("test_users", ["id"], where={"email": "charlie@test.com"})["data"], \
+                "A refused insert must not write the row"
+
         # Test 4: Insert with CURRENT timestamp (test CURRENT keyword handling)
         print("\n--- Test 4: Insert with CURRENT Keywords ---")
         current_record = {

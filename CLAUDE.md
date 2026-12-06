@@ -164,7 +164,12 @@ to be misunderstood.
 
 Missing any of these gives a `TypeError` at instantiation, not at
 import — easy to miss in a quick smoke test. SQL dialect tweaks live in
-overrides like `_construct_select_sql()` if the default isn't portable.
+narrow hooks, not in overrides of whole statements: `_paging_clauses()` for
+how a select limits rows (the statement itself is assembled once in
+`_construct_select_sql()`), `_construct_insert_sql()` /
+`_construct_update_sql()` for returning written rows, and class attributes
+such as `_limit_all` or the `_merge_select_*` family for single-value
+differences.
 
 ## Test layout pointer
 

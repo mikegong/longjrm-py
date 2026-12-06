@@ -23,6 +23,9 @@ class SqliteDb(Db):
     # (otherwise 'ON' is parsed as a join clause of the SELECT).
     _upsert_select_needs_where = True
 
+    # SQLite has no OFFSET without LIMIT; a negative LIMIT means "no upper bound".
+    _limit_all = -1
+
     def __init__(self, client):
         """Initialize SQLite database connection."""
         super().__init__(client)

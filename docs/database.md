@@ -481,10 +481,43 @@ result = db.select(
     where={"status": "active"},
     options={
         "limit": 50,              # Limit results (default: configured limit)
+        "offset": 100,            # Skip rows (paging)
         "order_by": ["name ASC", "created_at DESC"]  # Sort order
     }
 )
+
+# Grouping with aggregates
+result = db.select(
+    table="orders",
+    columns=["customer_id", "COUNT(*) AS n", "SUM(total) AS spent"],
+    where={"status": "paid"},
+    options={"group_by": ["customer_id"], "order_by": ["spent DESC"], "limit": 10}
+)
 ```
+
+| Option | Value | Notes |
+|--------|-------|-------|
+| `group_by` | list of SQL expressions | Rendered between WHERE and ORDER BY. |
+| `order_by` | list of SQL expressions | |
+| `limit` | int ≥ 0 | `0` means no limit. Leaving `options` out altogether applies the configured `data_fetch_limit`; passing `options` without `limit` does not. |
+| `offset` | int ≥ 0 | Rows to skip. SQL Server requires `order_by` with it; Spark needs 3.4+. |
+| `dynamic_param` | `'N'` | Inline WHERE values instead of binding them. |
+
+Each engine gets its own row-limiting syntax: `LIMIT n OFFSET m` (PostgreSQL,
+MySQL, SQLite, Spark), `OFFSET m ROWS FETCH FIRST n ROWS ONLY` (Oracle 12c+,
+Db2), and `TOP n` or `OFFSET m ROWS FETCH ...` (SQL Server). MySQL and SQLite
+have no OFFSET without LIMIT, so an offset alone is sent with their "no upper
+bound" LIMIT.
+
+> **What may come from a request.** Only values: the values in `where` and
+> `data` are bound as parameters. `limit` and `offset` are written into the SQL
+> text, so anything but a non-negative integer raises `TypeError` /
+> `ValueError` before the query runs; a request parameter is safe there once
+> converted with `int()`. Every name is SQL joined into the statement as
+> written — the table, `columns`, `group_by`, `order_by`, and the *keys* of
+> `where` (column names and operators): fill them from code, and map what a
+> client chooses (a sort, a set of fields, a filter) onto names you wrote,
+> as the GraphQL-style examples below do.
 
 ### Database-Specific Select Examples
 
@@ -842,7 +875,15 @@ def search_products(db, filters):
     # Tag filtering (array contains)
     if filters.get("tags"):
         where_conditions["tags"] = {"LIKE": f"%{filters['tags']}%"}
-    
+
+    # The client picks a sort by name; the SQL behind each name is written here.
+    # order_by is joined into the statement as is, so it never comes from the request.
+    sorts = {
+        "rating": ["average_rating DESC", "price ASC"],
+        "price_low": ["price ASC", "id"],
+        "price_high": ["price DESC", "id"],
+    }
+
     return db.select(
         table="products",
         columns=[
@@ -852,8 +893,9 @@ def search_products(db, filters):
         ],
         where=where_conditions,
         options={
-            "limit": filters.get("limit", 50),
-            "order_by": filters.get("sort", ["average_rating DESC", "price ASC"])
+            "limit": min(int(filters.get("limit", 50)), 100),
+            "offset": int(filters.get("offset", 0)),
+            "order_by": sorts.get(filters.get("sort"), sorts["rating"])
         }
     )
 
@@ -867,7 +909,8 @@ search_filters = {
     "brands": ["Apple", "Samsung", "Sony"],
     "tags": "wireless",
     "limit": 25,
-    "sort": ["price ASC"]
+    "offset": 50,                 # third page of 25
+    "sort": "price_low"
 }
 
 products = search_products(db, search_filters)
@@ -1036,6 +1079,7 @@ where = {
         "placeholder": "Y"                                 # Parameter binding control
     }
 }
+```
 
 ### GraphQL Resolver Pattern
 
@@ -1043,18 +1087,31 @@ Implement GraphQL-like resolvers using LongJRM's single-function querying:
 
 ```python
 class ProductResolver:
+    # What a client may ask for. columns and order_by are joined into the SQL as
+    # written, so the request only ever chooses among these.
+    FIELDS = {"id", "name", "description", "price", "category", "image_url", "created_at"}
+    ORDER_BY = {
+        "NEWEST": ["created_at DESC", "id DESC"],
+        "PRICE_ASC": ["price ASC", "id"],
+        "PRICE_DESC": ["price DESC", "id"],
+    }
+
     def __init__(self, db):
         self.db = db
-    
+
+    def fields(self, args):
+        return [f for f in args.get("fields", []) if f in self.FIELDS] or ["id", "name"]
+
     def resolve_products(self, args):
         """GraphQL-style product resolver"""
         return self.db.select(
             table="products",
-            columns=args.get("fields", ["*"]),
+            columns=self.fields(args),
             where=self.build_where_from_args(args),
             options={
-                "limit": args.get("first", 50),
-                "order_by": args.get("orderBy", ["created_at DESC"])
+                "limit": min(int(args.get("first", 50)), 100),
+                "offset": int(args.get("skip", 0)),
+                "order_by": self.ORDER_BY[args.get("orderBy", "NEWEST")]   # an enum in the schema
             }
         )
     
@@ -1062,7 +1119,7 @@ class ProductResolver:
         """Single product resolver with related data"""
         product = self.db.select(
             table="products",
-            columns=args.get("fields", ["*"]),
+            columns=self.fields(args),
             where={"id": product_id}
         )
         
@@ -1112,13 +1169,13 @@ class ProductResolver:
 # Usage like GraphQL
 resolver = ProductResolver(db)
 
-# Query like: products(category: "electronics", priceRange: {min: 100, max: 500}, first: 20)
+# Query like: products(category: "electronics", priceRange: {min: 100, max: 500}, first: 20, orderBy: PRICE_ASC)
 products = resolver.resolve_products({
     "category": "electronics",
     "priceRange": {"min": 100, "max": 500},
     "first": 20,
     "fields": ["id", "name", "price", "image_url"],
-    "orderBy": ["price ASC"]
+    "orderBy": "PRICE_ASC"
 })
 
 # Query like: product(id: 123) { name, price, reviews, variants }
@@ -1131,45 +1188,44 @@ product = resolver.resolve_product(123, {
 ### Performance Optimization for GraphQL-Style Queries
 
 ```python
+# What a client may query, per table. Table, column and operator names are
+# joined into the SQL as written -- only WHERE values are bound -- so every
+# name in the statement comes from here, never from query_spec.
+QUERYABLE = {
+    "products": {
+        "fields": {"id", "name", "price", "status", "category", "created_at"},
+        "order_by": {"newest": ["created_at DESC", "id DESC"], "price": ["price ASC", "id"]},
+    },
+}
+OPERATORS = {"=", "!=", ">", ">=", "<", "<=", "IN", "LIKE"}
+
 def optimized_graphql_query(db, query_spec):
     """
-    Optimized GraphQL-style query with performance considerations
+    GraphQL-style query with performance limits: the client names a table,
+    fields, filters and a sort, and only its values reach the database as data.
     """
-    
-    # Field selection optimization
-    selected_fields = query_spec.get("fields", ["*"])
-    if len(selected_fields) > 10:
-        # Limit field selection for performance
-        selected_fields = selected_fields[:10]
-    
-    # Condition optimization
-    where_conditions = query_spec.get("where", {})
-    
-    # Use indexed fields first for better performance
-    indexed_conditions = {}
-    other_conditions = {}
-    
-    indexed_fields = ["id", "status", "created_at", "category", "user_id"]
-    
-    for field, condition in where_conditions.items():
-        if field in indexed_fields:
-            indexed_conditions[field] = condition
-        else:
-            other_conditions[field] = condition
-    
-    # Combine conditions with indexed fields first
-    optimized_where = {**indexed_conditions, **other_conditions}
-    
-    # Limit optimization
-    limit = min(query_spec.get("limit", 100), 1000)  # Cap at 1000 for performance
-    
+    spec = QUERYABLE[query_spec["table"]]        # an unknown table is a KeyError, not SQL
+
+    # Field selection, capped at 10 for performance
+    selected_fields = [f for f in query_spec.get("fields", []) if f in spec["fields"]][:10] or ["id"]
+
+    # Filters: keep known columns and operators; their values are bound
+    where_conditions = {}
+    for field, condition in query_spec.get("where", {}).items():
+        if field not in spec["fields"]:
+            raise ValueError(f"cannot filter on {field!r}")
+        if isinstance(condition, dict) and not set(condition) <= OPERATORS:
+            raise ValueError(f"unsupported operator in {condition!r}")
+        where_conditions[field] = condition
+
     return db.select(
         table=query_spec["table"],
         columns=selected_fields,
-        where=optimized_where,
+        where=where_conditions,
         options={
-            "limit": limit,
-            "order_by": query_spec.get("orderBy", ["created_at DESC"])
+            "limit": min(int(query_spec.get("limit", 100)), 1000),  # Cap at 1000 for performance
+            "offset": int(query_spec.get("offset", 0)),
+            "order_by": spec["order_by"][query_spec.get("orderBy", "newest")]
         }
     )
 ```
@@ -1489,7 +1545,11 @@ class DataService:
 
 ### Insert Operations
 
-Insert single records or multiple records with support for PostgreSQL RETURNING clause:
+Insert single records or multiple records. A single-record insert can hand back
+the inserted row (`return_columns`) on the engines whose `supports_returning()`
+is True — PostgreSQL (`RETURNING`), Db2 (`FINAL TABLE`) and SQL Server
+(`OUTPUT`). Elsewhere, and with a list of records, `return_columns` raises
+`NotImplementedError` before anything is written:
 
 ```python
 # Single record insert
@@ -1509,7 +1569,7 @@ records = [
 ]
 result = db.insert(table="users", data=records)
 
-# PostgreSQL RETURNING clause
+# Hand back the inserted row (PostgreSQL, Db2, SQL Server)
 result = db.insert(
     table="users",
     data={"name": "Alice", "email": "alice@example.com"},
@@ -1556,6 +1616,16 @@ result = db.update(
         "created_at": {">=": "2024-01-01"}
     }
 )
+
+# Hand back the updated rows as they are after the update
+# (PostgreSQL, Db2, SQL Server; NotImplementedError elsewhere)
+result = db.update(
+    table="jobs",
+    data={"status": "running"},
+    where={"status": "queued", "queue": "default"},
+    return_columns=["job_id", "status"]
+)
+claimed = [row["job_id"] for row in result["data"]]   # result["rows_updated"] == len(claimed)
 ```
 
 ### Delete Operations
@@ -1811,7 +1881,7 @@ class Db:
     def insert(self, table: str, data: Union[dict, list], return_columns: list = None) -> dict
     """Insert single record or multiple records"""
     
-    def update(self, table: str, data: dict, where: dict = None) -> dict
+    def update(self, table: str, data: dict, where: dict = None, return_columns: list = None) -> dict
     """Update records with WHERE conditions"""
     
     def delete(self, table: str, where: dict = None) -> dict

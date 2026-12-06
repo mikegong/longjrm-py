@@ -41,8 +41,8 @@ class SqlServerDb(Db):
 
     def supports_returning(self):
         """
-        SQL Server supports returning generated keys via OUTPUT clause.
-        We handle this in _construct_insert_sql.
+        SQL Server returns written rows via the OUTPUT clause.
+        We handle this in _construct_insert_sql and _construct_update_sql.
         """
         return True
 
@@ -141,31 +141,39 @@ class SqlServerDb(Db):
         SQL Server: INSERT INTO table (col1) OUTPUT inserted.col1 VALUES (val1)
         """
         if return_columns:
-            # SQL Server OUTPUT clause
-            # We prefix columns with 'inserted.'
-            
-            # Handle special 'all' case or explicit list
-            if return_columns == ['*']:
-                out_cols = "inserted.*"
-            else:
-                out_cols = ', '.join([f"inserted.{c}" for c in return_columns])
-            
-            output_clause = f" OUTPUT {out_cols}"
-            
             # Insert OUTPUT clause *before* VALUES
-            return f"INSERT INTO {table} ({str_col}){output_clause} VALUES {values_sql}"
+            return f"INSERT INTO {table} ({str_col}){self._output_clause(return_columns)} VALUES {values_sql}"
         else:
             return super()._construct_insert_sql(table, str_col, values_sql, return_columns)
 
-    def _construct_select_sql(self, table, str_column, str_where, str_order, limit):
+    def _construct_update_sql(self, table, str_set, str_where, return_columns):
         """
-        Override to use TOP syntax instead of LIMIT.
+        SQL Server returns updated rows with OUTPUT inserted.*, placed between SET and WHERE.
+
+        Standard: UPDATE table SET col1 = ? WHERE id = ?
+        SQL Server: UPDATE table SET col1 = ? OUTPUT inserted.col1 WHERE id = ?
         """
-        top_clause = ''
-        if limit and limit > 0:
-            top_clause = f"TOP {limit} "
-            
-        return f"select {top_clause}{str_column} from {table}{str_where}{str_order}"
+        if return_columns:
+            return f"UPDATE {table} SET {str_set}{self._output_clause(return_columns)}{str_where}"
+        return super()._construct_update_sql(table, str_set, str_where, return_columns)
+
+    @staticmethod
+    def _output_clause(return_columns):
+        """OUTPUT clause reading the written row from the ``inserted`` pseudo-table (``['*']`` for all columns)."""
+        if return_columns == ['*']:
+            return " OUTPUT inserted.*"
+        return " OUTPUT " + ', '.join(f"inserted.{c}" for c in return_columns)
+
+    def _paging_clauses(self, limit, offset, ordered):
+        """
+        TOP n without an offset; OFFSET ... ROWS FETCH ... with one, which SQL
+        Server accepts only after an ORDER BY.
+        """
+        if not offset:
+            return (f"TOP {limit} " if limit else ""), ""
+        if not ordered:
+            raise ValueError("SQL Server requires order_by when offset is given")
+        return "", self._fetch_first_clause(limit, offset)
 
     def _savepoint_sql(self, name):
         """SQL Server spells savepoints SAVE TRANSACTION / ROLLBACK TRANSACTION, and has no release."""
