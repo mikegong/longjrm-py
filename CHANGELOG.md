@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-06
+
 ### Added
 
 - **`select()` takes `group_by` and `offset` options.** `group_by` is a list of SQL expressions rendered between WHERE and ORDER BY, so an aggregate over one table is a plain `select()`: `columns=["dept", "COUNT(*) AS n"], options={"group_by": ["dept"]}`. `offset` skips rows for paging and combines with `limit` and `order_by`. Each engine gets its own row-limiting syntax: `LIMIT n OFFSET m` on PostgreSQL, MySQL, SQLite and Spark (OFFSET needs Spark 3.4+); `OFFSET m ROWS FETCH FIRST n ROWS ONLY` on Oracle and Db2; and on SQL Server `TOP n` as before when there is no offset, the `OFFSET ... FETCH` form when there is one — which SQL Server accepts only after an ORDER BY, so `offset` without `order_by` raises `ValueError` there. MySQL and SQLite have no OFFSET without LIMIT; an offset alone is sent with their "no upper bound" LIMIT (`18446744073709551615` and `-1`). `stream_select()` and `AsyncDb.select()` take both options through the same constructor.
