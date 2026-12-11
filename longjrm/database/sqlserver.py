@@ -101,6 +101,7 @@ class SqlServerDb(Db):
         # only the write is ours, through the _write_batch seam.
         def _array_bind(rows):
             cols = list(rows[0].keys())
+            sql_utils.check_column_names(cols)
             binds = ', '.join('?' for _ in cols)
             sql = f"INSERT INTO {target} ({', '.join(cols)}) VALUES ({binds})"
             cur = None
@@ -203,6 +204,7 @@ class SqlServerDb(Db):
         
         first_row = data_list[0]
         data_keys = list(first_row.keys())
+        sql_utils.check_column_names(data_keys, key_columns, update_columns)
 
         # Validation
         if not key_columns:

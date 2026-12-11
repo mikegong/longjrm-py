@@ -188,6 +188,13 @@ result = db.merge(table, data, key_columns, column_meta=None,
 | `update_columns` | `list[str]` | `None` | Columns to update (default: all non-key) |
 | `no_update` | `str` | `'N'` | `'Y'` to skip update on match |
 
+The keys of `data` in `insert()`, `update()`, `merge()` and `bulk_update()`, and the
+`key_columns` and `update_columns` of a merge, are written into the statement as
+column names. One that is not a name raises `ValueError` before any DB work. A
+plain name, a quoted name (`"Mixed Case"`) and names joined by dots (`n.title`)
+are accepted; see
+[A data key is always a column name](database.md#a-data-key-is-always-a-column-name).
+
 ##### execute()
 
 Execute DDL or DML statement without returning rows.

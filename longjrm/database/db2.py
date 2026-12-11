@@ -86,6 +86,11 @@ class Db2Db(Db):
         if not key_columns:
              raise ValueError("key_columns cannot be empty for merge operation")
 
+        # The statement takes its column names from the record, or from the first
+        # record of a list.
+        sql_utils.check_column_names(
+            data[0] if isinstance(data, list) else data, key_columns, update_columns)
+
         # --- Bulk Merge (List) ---
         if isinstance(data, list):
             first_row = data[0]

@@ -107,6 +107,22 @@ client string could carry SQL. It was removed, not narrowed;
 rule. When a new expression need comes up, the answer is `Raw(...)`, not a
 new magic string.
 
+## Column names from data keys (invariant)
+
+The keys of `data` in `insert` / `update` / `merge` / `bulk_update` are the
+column names of the statement. A name cannot be bound, so it is written into
+the SQL text. Every place that turns keys into SQL passes them through
+`sql_utils.check_column_names` first, which refuses anything that is not a
+plain name, a quoted name, or names joined by dots, so a key arriving in
+untrusted JSON cannot carry SQL. Up to 0.6.0 keys were written as given.
+
+**A new statement builder or dialect override that reads `data.keys()` must
+call the check**; the merge overrides also pass `key_columns` and
+`update_columns`. For a list of records the statement comes from the first
+record, so check that one and not every row: checking each record slowed a
+20,000-row merge on SQLite by 40%. `longjrm/tests/test_column_names.py` holds
+the rule on every engine without a database.
+
 ## Async API design (Strategy A: threadpool-backed)
 
 This is the load-bearing design decision in 0.2.0 and the one most likely
