@@ -192,8 +192,7 @@ def serialize_datetime(value):
     return value.strftime('%Y-%m-%d %H:%M:%S.%f')
 
 
-def datalist_to_dataseq(datalist, bulk_size=0, check_current_fn=None, unescape_current_fn=None,
-                        process_value_fn=None):
+def datalist_to_dataseq(datalist, bulk_size=0, process_value_fn=None):
     """
     Transform a list of data rows into tuple of data sequences.
 
@@ -203,8 +202,6 @@ def datalist_to_dataseq(datalist, bulk_size=0, check_current_fn=None, unescape_c
     Args:
         datalist: List of dictionaries to transform
         bulk_size: Number of rows per batch (0 = all rows in single batch)
-        check_current_fn: Function to check for CURRENT SQL keywords
-        unescape_current_fn: Function to unescape CURRENT keywords
         process_value_fn: Optional per-value converter (e.g. Db._process_value).
             When provided it replaces the built-in conversion below, so bulk
             operations serialize values exactly like their single-row
@@ -239,12 +236,6 @@ def datalist_to_dataseq(datalist, bulk_size=0, check_current_fn=None, unescape_c
                 data_value = str(value)
             elif isinstance(value, datetime.datetime):
                 data_value = serialize_datetime(value)
-            elif isinstance(value, str):
-                # Handle CURRENT SQL keywords if check function provided
-                if check_current_fn and check_current_fn(value):
-                    data_value = unescape_current_fn(value) if unescape_current_fn else value
-                else:
-                    data_value = value
             else:
                 data_value = value
 

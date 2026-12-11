@@ -28,6 +28,7 @@ from longjrm.config.config import JrmConfig
 from longjrm.config.runtime import configure
 from longjrm.connection.pool import Pool, PoolBackend
 from longjrm.connection.pool import Pool, PoolBackend
+from longjrm import CURRENT_TIMESTAMP
 from longjrm.database import get_db
 from longjrm.tests import test_utils
 
@@ -84,7 +85,7 @@ def test_sql_database(db_key, backend=PoolBackend.DBUTILS):
             "department": "Engineering",
             "status": "active",
             "metadata": {"level": "Senior", "skills": ["Python", "SQL"]},
-            "last_updated": "`CURRENT_TIMESTAMP`"
+            "last_updated": CURRENT_TIMESTAMP
         }
         
         result = db.merge("test_merge_users", new_user, ["email"])
@@ -107,7 +108,7 @@ def test_sql_database(db_key, backend=PoolBackend.DBUTILS):
             "department": "DevOps",  # Updated department
             "status": "active",
             "metadata": {"level": "Lead", "skills": ["Python", "Docker", "Kubernetes"]},
-            "last_updated": "`CURRENT_TIMESTAMP`"
+            "last_updated": CURRENT_TIMESTAMP
         }
         
         result = db.merge("test_merge_users", updated_user, ["email"])
@@ -199,7 +200,7 @@ def test_sql_database(db_key, backend=PoolBackend.DBUTILS):
             "role_id": 2,
             "permissions": "read,write",
             "granted_by": "merge_test",
-            "granted_at": "`CURRENT_TIMESTAMP`"
+            "granted_at": CURRENT_TIMESTAMP
         }
         
         result = db.merge("test_user_roles", user_role, ["user_id", "role_id"])
@@ -213,7 +214,7 @@ def test_sql_database(db_key, backend=PoolBackend.DBUTILS):
             "role_id": 2,
             "permissions": "read,write,admin",
             "granted_by": "merge_test",
-            "granted_at": "`CURRENT_TIMESTAMP`"
+            "granted_at": CURRENT_TIMESTAMP
         }
         
         result = db.merge("test_user_roles", updated_role, ["user_id", "role_id"])

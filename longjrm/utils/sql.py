@@ -6,17 +6,9 @@ escaping, and database-specific transformations.
 """
 
 import logging
-from longjrm.utils.data import case_insensitive_replace, replace_nth
+from longjrm.utils.data import replace_nth
 
 logger = logging.getLogger(__name__)
-
-# SQL CURRENT keywords that need special handling
-CURRENT_KEYWORDS = [
-    '`CURRENT DATE`',
-    '`CURRENT_DATE`',
-    '`CURRENT TIMESTAMP`',
-    '`CURRENT_TIMESTAMP`'
-]
 
 
 class Raw:
@@ -34,10 +26,11 @@ class Raw:
     data deserialized from JSON can never produce one, so untrusted input
     cannot escalate to SQL. Never wrap untrusted strings in ``Raw``.
 
-    The legacy backtick form (``"`CURRENT TIMESTAMP`"`` as a plain string) is
-    still recognized for backward compatibility, but ``Raw`` is the
-    recommended mechanism: it is type-safe, works for any SQL expression (not
-    just the four CURRENT keywords), and avoids post-hoc placeholder rewriting.
+    ``Raw`` is the only way a value becomes SQL. A plain string is always data,
+    whatever it contains: ``"`CURRENT TIMESTAMP`"`` is stored as those
+    characters. (Up to 0.5.0 a string containing a backtick-quoted CURRENT
+    keyword was written into the statement instead of being bound, which let
+    any string from an untrusted source carry SQL.)
 
     Note: the expression text must not contain bind placeholders
     (``%s``, ``?``, ``:name``).
@@ -79,51 +72,14 @@ CURRENT_TIMESTAMP = Raw("CURRENT_TIMESTAMP")
 CURRENT_DATE = Raw("CURRENT_DATE")
 
 
-def check_current_keyword(string):
+def inject_raw(sql, values, placeholder):
     """
-    Check if string contains reserved CURRENT SQL keyword.
-    
-    Checks for: CURRENT DATE, CURRENT_DATE, CURRENT TIMESTAMP, CURRENT_TIMESTAMP
-    These keywords are expected to be quoted with backticks (`) to indicate
-    they should be treated as SQL keywords rather than string values.
-    
-    Args:
-        string: String to check
-        
-    Returns:
-        True if CURRENT keyword is found (not escaped with \\), False otherwise
-    """
-    upper_string = string.upper()
-    for keyword in CURRENT_KEYWORDS:
-        if keyword in upper_string and '\\\\' + keyword not in upper_string:
-            return True
-    return False
+    Render Raw expression values into a parameterized statement.
 
-
-def unescape_current_keyword(string):
-    """
-    Unescape reserved CURRENT SQL keywords by removing backtick quotes.
-    
-    Converts `CURRENT DATE` to CURRENT DATE, etc.
-    
-    Args:
-        string: String with quoted CURRENT keywords
-        
-    Returns:
-        String with backticks removed from CURRENT keywords
-    """
-    for keyword in CURRENT_KEYWORDS:
-        string = case_insensitive_replace(string, keyword, keyword.replace('`', ''))
-    return string
-
-
-def inject_current(sql, values, placeholder):
-    """
-    Handle SQL expression values (Raw) and CURRENT keywords in parameterized queries.
-
-    For queries with placeholders (like %s or ?) where values contain Raw
-    expressions or backtick-escaped CURRENT keywords, replace the placeholder
-    with the expression / keyword text and drop the value from the bind list.
+    Each value that is a ``Raw`` has its placeholder replaced by the expression
+    text and is dropped from the bind list. Every other value stays bound,
+    whatever it contains: a value's type decides whether it is SQL, never its
+    content.
 
     Args:
         sql: SQL string with placeholders
@@ -134,27 +90,21 @@ def inject_current(sql, values, placeholder):
         Tuple of (modified_sql, filtered_values)
     """
     if not values:
-        return unescape_current_keyword(sql), values
-
-    logger.debug(f"inject_current: processing {len(values)} values with placeholder '{placeholder}'")
+        return sql, values
 
     new_values = []
     placeholder_position = 1  # Track which placeholder we're working on (1-based)
 
-    for i in range(len(values)):
-        if isinstance(values[i], Raw):
-            logger.debug(f"Found Raw expression: {values[i]!r}, replacing placeholder #{placeholder_position}")
-            sql = replace_nth(sql, placeholder, values[i].text, placeholder_position)
-        elif isinstance(values[i], str) and check_current_keyword(values[i]):
-            logger.debug(f"Found CURRENT keyword: '{values[i]}', replacing placeholder #{placeholder_position}")
-            # Replace placeholder with CURRENT keyword
-            sql = replace_nth(sql, placeholder, values[i], placeholder_position)
+    for value in values:
+        if isinstance(value, Raw):
+            logger.debug(f"Found Raw expression: {value!r}, replacing placeholder #{placeholder_position}")
+            sql = replace_nth(sql, placeholder, value.text, placeholder_position)
         else:
-            # Keep this value and increment placeholder position
-            new_values.append(values[i])
+            # Keep this value and move on to the next placeholder
+            new_values.append(value)
             placeholder_position += 1
 
-    return unescape_current_keyword(sql), new_values
+    return sql, new_values
 
 
 def build_where(conditions, placeholder="?", inline=False):
@@ -178,8 +128,8 @@ def build_where(conditions, placeholder="?", inline=False):
     and their bound values are returned in the second element, so the caller can
     pass them to execute()/query() and avoid inlining untrusted values. When
     ``inline`` is True, values are inlined (quoted/escaped) and the returned list
-    is empty. Backtick-escaped CURRENT keywords are always emitted as SQL keywords
-    (never bound). Returns the clause with a leading space and an uppercase WHERE.
+    is empty. ``Raw`` values are always rendered as SQL (never bound, never
+    quoted). Returns the clause with a leading space and an uppercase WHERE.
     """
     if not conditions:
         return "", []
@@ -318,10 +268,7 @@ def simple_condition_parser(condition, param_index, placeholder, inline=False):
         arr_cond.append(f"{column} is null")
     elif isinstance(value, str):
         clean_value = value.replace("''", "'")
-        if check_current_keyword(clean_value):
-            # CURRENT keyword cannot be put in placeholder
-            arr_cond.append(f"{column} = {unescape_current_keyword(clean_value)}")
-        elif inline:
+        if inline:
              escaped_val = clean_value.replace("'", "''")
              arr_cond.append(f"{column} = '{escaped_val}'")
         else:
@@ -366,9 +313,7 @@ def regular_condition_parser(condition, param_index, placeholder, inline=False):
             arr_cond.append(null_operator_clause(column, operator))
         elif isinstance(value, str):
             clean_value = value.replace("''", "'")
-            if check_current_keyword(clean_value):
-                arr_cond.append(f"{column} {operator} {unescape_current_keyword(clean_value)}")
-            elif inline:
+            if inline:
                 escaped_val = clean_value.replace("'", "''")
                 arr_cond.append(f"{column} {operator} '{escaped_val}'")
             else:
@@ -432,16 +377,13 @@ def comprehensive_condition_parser(condition, param_index, placeholder, inline=F
         arr_values.extend(binds)
     elif isinstance(value, str):
         clean_value = value.replace("''", "'")
-        if check_current_keyword(clean_value):
-            arr_cond.append(f"{column} {operator} {unescape_current_keyword(clean_value)}")
+        if should_inline:
+            escaped_val = clean_value.replace("'", "''")
+            arr_cond.append(f"{column} {operator} '{escaped_val}'")
         else:
-            if should_inline:
-                escaped_val = clean_value.replace("'", "''")
-                arr_cond.append(f"{column} {operator} '{escaped_val}'")
-            else:
-                param_index += 1
-                arr_values.append(clean_value)
-                arr_cond.append(f"{column} {operator} {placeholder}")
+            param_index += 1
+            arr_values.append(clean_value)
+            arr_cond.append(f"{column} {operator} {placeholder}")
     else:
         if should_inline:
             arr_cond.append(f"{column} {operator} {value}")

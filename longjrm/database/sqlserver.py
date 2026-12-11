@@ -273,7 +273,7 @@ class SqlServerDb(Db):
                 sql += f" WHEN NOT MATCHED THEN INSERT ({insert_cols_str}) VALUES ({insert_vals_str});" # SQL Server requires semi-colon for MERGE usually
                 
                 # Flatten values. Raw expressions skip _process_value and ride
-                # through to inject_current, which replaces their placeholder
+                # through to inject_raw, which replaces their placeholder
                 # with the expression text (per row, so mixed rows are fine).
                 params = []
                 for row in batch:
@@ -281,8 +281,8 @@ class SqlServerDb(Db):
                         v = row.get(k)
                         params.append(v if isinstance(v, sql_utils.Raw) else self._process_value(v))
 
-                # Inject Raw expressions / CURRENT keywords into the SQL
-                sql, params = sql_utils.inject_current(sql, params, self.placeholder)
+                # Render Raw expressions into the SQL
+                sql, params = sql_utils.inject_raw(sql, params, self.placeholder)
 
                 cur.execute(sql, params)
                 total_affected += cur.rowcount

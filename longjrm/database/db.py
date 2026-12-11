@@ -530,7 +530,7 @@ class Db(ABC):
     def _prepare_sql(self, sql, arr_values):
         """
         Prepare SQL statement for execution.
-        Handles placeholder conversion, CURRENT keyword injection, and database-specific escaping.
+        Handles placeholder conversion, Raw expression rendering, and database-specific escaping.
         
         Args:
             sql: SQL statement to prepare
@@ -543,7 +543,7 @@ class Db(ABC):
             sql, converted_values = self.placeholder_handler.convert_to_positional(
                 sql, arr_values, self.placeholder
             )
-            sql, processed_values = sql_utils.inject_current(sql, converted_values, self.placeholder)
+            sql, processed_values = sql_utils.inject_raw(sql, converted_values, self.placeholder)
             # Escape literal % only when values will actually be bound through a
             # pyformat driver (%s). qmark drivers (sqlite3, pyodbc, ibm_db_dbi)
             # and statements executed without parameters take % literally, so
@@ -1101,8 +1101,7 @@ class Db(ABC):
         str_col = ', '.join(columns)
 
         # Raw expressions are rendered into the SQL here (no placeholder, no
-        # bind); everything else gets a placeholder. Legacy backtick CURRENT
-        # keywords still ride through as values for inject_current.
+        # bind); everything else gets a placeholder.
         placeholders = []
         list_val = []
         for k in columns:
@@ -1529,11 +1528,10 @@ class Db(ABC):
                 
                 all_values.append(values)
 
-            # Prepare SQL per row (placeholder conversion, CURRENT-keyword
-            # injection, escaping). Injection rewrites the SQL itself, so every
-            # row must produce the same prepared statement — otherwise rows would
-            # bind against the wrong placeholders (or bind a `CURRENT ...` token
-            # as literal data).
+            # Prepare SQL per row (placeholder conversion, Raw rendering,
+            # escaping). Rendering a Raw rewrites the SQL itself, so every row
+            # must produce the same prepared statement — otherwise rows would
+            # bind against the wrong placeholders.
             prepared_sql = None
             prepared_rows = []
             for i, values in enumerate(all_values):
@@ -1542,8 +1540,8 @@ class Db(ABC):
                     prepared_sql = row_sql
                 elif row_sql != prepared_sql:
                     raise ValueError(
-                        f"Record {i} uses CURRENT keywords differently than previous records. "
-                        f"Bulk merge requires consistent keyword usage across rows."
+                        f"Record {i} uses SQL expressions differently than previous records. "
+                        f"Bulk merge requires the same Raw expressions across rows."
                     )
                 prepared_rows.append(row_values)
 
@@ -1708,7 +1706,7 @@ class Db(ABC):
         logger.debug(f"Merge Select SQL: {sql}")
 
         # Route through execute() for consistent placeholder conversion,
-        # CURRENT-keyword injection, escaping, binding, and result shape.
+        # Raw rendering, escaping, binding, and result shape.
         # execute() raises on failure (error contract), so no local try/except.
         result = self.execute(sql, cond_values or None)
         if result.get('status') == 0:
@@ -1785,7 +1783,7 @@ class Db(ABC):
                 self.set_autocommit(False)
             
             for sql in sqls:
-                # execute() handles inject_current via _prepare_sql and raises on
+                # execute() prepares the statement via _prepare_sql and raises on
                 # failure; a failing statement propagates to the except below,
                 # which rolls back (when transactional) before re-raising.
                 self.execute(sql)

@@ -270,10 +270,11 @@ result = db.query(
     [25, "New York"]
 )
 
-# Query with placeholder injection for CURRENT keywords
+# A Raw value among the bound values is rendered into the statement
+# (from longjrm import CURRENT_TIMESTAMP)
 result = db.query(
     "INSERT INTO logs (timestamp, message) VALUES (%s, %s)",
-    ["`CURRENT TIMESTAMP`", "System started"]
+    [CURRENT_TIMESTAMP, "System started"]
 )
 ```
 
@@ -439,8 +440,8 @@ result = db.select(
         },
         "created_date": {
             "operator": ">=",
-            "value": "`CURRENT DATE`",
-            "placeholder": "N"  # Insert value directly (for SQL keywords)
+            "value": CURRENT_DATE,  # a Raw: rendered as SQL whatever "placeholder" says
+            "placeholder": "N"      # Inline the value as a quoted literal instead of binding it
         }
     }
 )
@@ -750,21 +751,24 @@ Notes:
   the same expression for the same column.
 - The expression text must not contain bind placeholders (`%s`, `?`, `:name`).
 
-#### Legacy backtick form
+#### A plain string is always data
 
-Backtick-escaped CURRENT keywords in plain strings are still recognized for
-backward compatibility:
+`Raw` is the only way a value becomes SQL. A string is bound (or, in inline
+mode, quoted) whatever it contains:
 
 ```python
-data = {
-    "created_at": "`CURRENT TIMESTAMP`",
-    "modified_date": "`CURRENT DATE`",
-}
+db.insert("notes", {"body": "use `CURRENT_TIMESTAMP` instead of now()"})
+# stored as written
 ```
 
-Prefer `Raw` in new code: it is type-safe, works for any expression (not just
-the four CURRENT keywords), and — unlike the string form — cannot be triggered
-by string values arriving in untrusted JSON.
+Versions up to 0.5.0 treated a string that contained a backtick-quoted CURRENT
+keyword (`` "`CURRENT TIMESTAMP`" ``, `` "`CURRENT DATE`" `` and the underscore
+spellings) as SQL and wrote the whole string into the statement. The check
+looked at the content of the value, so a string from a request body could carry
+SQL. That form is removed. Code that still passes one now stores those
+characters as text, or gets a type error from the database when the column is a
+date or timestamp: replace it with `CURRENT_TIMESTAMP`, `CURRENT_DATE` or
+`Raw("...")`.
 
 ### Parameter Binding and Security
 
@@ -1067,7 +1071,7 @@ where = {
     "price": {">=": 50, "<=": 500},                       # Range conditions
     "created_at": {
         ">=": "2024-01-01",
-        "<=": "`CURRENT DATE`"                            # SQL functions
+        "<=": CURRENT_DATE                                # SQL expression (a Raw)
     }
 }
 
@@ -1558,7 +1562,7 @@ result = db.insert(
     data={
         "name": "John Doe",
         "email": "john@example.com",
-        "created_at": "`CURRENT TIMESTAMP`"
+        "created_at": CURRENT_TIMESTAMP
     }
 )
 
@@ -1602,14 +1606,14 @@ Update records with flexible WHERE conditions:
 # Basic update
 result = db.update(
     table="users",
-    data={"status": "inactive", "modified_at": "`CURRENT TIMESTAMP`"},
+    data={"status": "inactive", "modified_at": CURRENT_TIMESTAMP},
     where={"last_login": {"<": "2023-01-01"}}
 )
 
 # Complex conditions
 result = db.update(
     table="products",
-    data={"price": 99.99, "updated_at": "`CURRENT TIMESTAMP`"},
+    data={"price": 99.99, "updated_at": CURRENT_TIMESTAMP},
     where={
         "category": "electronics",
         "stock": {">": 0},
@@ -1644,7 +1648,7 @@ result = db.delete(
     table="logs",
     where={
         "level": "DEBUG",
-        "timestamp": {"<": "`CURRENT_DATE - INTERVAL 30 DAY`"},
+        "timestamp": {"<": Raw("CURRENT_DATE - INTERVAL 30 DAY")},
         "processed": True
     }
 )
@@ -1661,7 +1665,7 @@ result = db.merge(
     data={
         "user_id": 123,
         "profile_data": {"theme": "dark", "language": "en"},
-        "updated_at": "`CURRENT TIMESTAMP`"
+        "updated_at": CURRENT_TIMESTAMP
     },
     key_columns=["user_id"]
 )
@@ -1947,6 +1951,6 @@ file ops' `row_count`, and the per-row *net* write count on streams
 
 ### Special Values
 
-- **SQL Expressions**: Use `Raw("CURRENT_TIMESTAMP")` or the `CURRENT_TIMESTAMP` / `CURRENT_DATE` constants (legacy backtick strings like `` "`CURRENT TIMESTAMP`" `` still work)
+- **SQL Expressions**: Use `Raw("CURRENT_TIMESTAMP")` or the `CURRENT_TIMESTAMP` / `CURRENT_DATE` constants. A plain string is always data
 - **Parameter Binding**: Controlled via `placeholder` option ("Y" = bind, "N" = direct)
 - **Data Types**: Automatic JSON, datetime, and array handling

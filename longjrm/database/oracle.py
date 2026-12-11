@@ -213,8 +213,8 @@ class OracleDb(Db):
             #    (DPY-4009). A query already written with %s is left unchanged.
             sql, arr_values = self.placeholder_handler.convert_to_positional(sql, arr_values, '%s')
 
-            # 2. Inject current-time keywords (operates on the %s form).
-            sql, processed_values = sql_utils.inject_current(sql, arr_values, '%s')
+            # 2. Render Raw expressions (operates on the %s form).
+            sql, processed_values = sql_utils.inject_raw(sql, arr_values, '%s')
 
             # 3. Convert all %s to Oracle's positional :1, :2, :3 ... binds.
             parts = sql.split('%s')
@@ -293,24 +293,17 @@ class OracleDb(Db):
         insert_vals_str = ', '.join([f"source.{k}" for k in data_keys])
         
         # Prepare binds and identify raw SQL columns
-        # If a value in first_row is a string wrapped in backticks, treat as raw SQL
         bind_keys = []
         source_select_parts = []
         bind_index = 1
         
-        # The first row determines which columns are SQL expressions (Raw or
-        # backtick CURRENT keywords); those columns are inlined for every row.
+        # The first row determines which columns are SQL expressions (Raw);
+        # those columns are inlined for every row.
         for k in data_keys:
             val = first_row.get(k)
             if isinstance(val, sql_utils.Raw):
                 # Trusted SQL expression: rendered verbatim, never bound.
                 source_select_parts.append(f"{val.text} AS {k}")
-            elif isinstance(val, str) and sql_utils.check_current_keyword(val):
-                # Only the backtick-escaped CURRENT keywords are emitted as raw
-                # SQL (consistent with the rest of the library); arbitrary
-                # backtick-wrapped strings are bound like any other value.
-                raw_sql = sql_utils.unescape_current_keyword(val)
-                source_select_parts.append(f"{raw_sql} AS {k}")
             else:
                 # Normal bind: use placeholder
                 bind_keys.append(k)

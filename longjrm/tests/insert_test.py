@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..'))
 from longjrm.config.config import JrmConfig
 from longjrm.config.runtime import configure
 from longjrm.connection.pool import Pool, PoolBackend
+from longjrm import CURRENT_TIMESTAMP
 from longjrm.database import get_db
 from longjrm.tests import test_utils
 
@@ -178,7 +179,7 @@ def test_sql_database(db_key, backend=PoolBackend.DBUTILS):
             "age": 29,
             "metadata": {"department": "QA", "level": "Senior"},
             "tags": ["testing", "automation"],
-            "updated_at": "`CURRENT_TIMESTAMP`"  # Test CURRENT keyword
+            "updated_at": CURRENT_TIMESTAMP  # Test CURRENT keyword
         }
         
         result = db.insert("test_users", current_record)

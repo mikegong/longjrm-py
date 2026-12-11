@@ -8,7 +8,6 @@ import ibm_db_dbi
 from longjrm.database.db import Db
 from longjrm.utils import sql as sql_utils
 from longjrm.connection.connectors import unwrap_connection
-from longjrm.utils.sql import unescape_current_keyword
 
 logger = logging.getLogger(__name__)
 
@@ -183,14 +182,8 @@ class Db2Db(Db):
                      escaped = val_str.replace("'", "''")
                      literals[k] = f"'{escaped}'"
                 elif isinstance(val, str):
-                    # Only the backtick-escaped CURRENT keywords are emitted as
-                    # raw SQL (consistent with the rest of the library);
-                    # arbitrary backtick-wrapped strings stay quoted literals.
-                    if sql_utils.check_current_keyword(val):
-                         literals[k] = sql_utils.unescape_current_keyword(val)
-                    else:
-                        escaped = val.replace("'", "''")
-                        literals[k] = f"'{escaped}'"
+                    escaped = val.replace("'", "''")
+                    literals[k] = f"'{escaped}'"
                 elif isinstance(val, datetime.datetime):
                      literals[k] = f"'{self._process_value(val)}'"
                 elif isinstance(val, datetime.date):
@@ -297,8 +290,7 @@ class Db2Db(Db):
                 target = f"{target} ({', '.join(columns)})"
 
             if filetype == 'CURSOR':
-                escaped_sql = unescape_current_keyword(source)
-                load_cmd = f"LOAD FROM ({escaped_sql}) OF CURSOR " \
+                load_cmd = f"LOAD FROM ({source}) OF CURSOR " \
                     f"warningcount {warningcount} MESSAGES ON SERVER " \
                     f"{operation} INTO {target} " \
                     f"{recovery} {access}"
