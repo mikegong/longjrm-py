@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A string value can no longer become SQL** (behavior change). Up to 0.5.0, a string that contained `` `CURRENT_TIMESTAMP` ``, `` `CURRENT TIMESTAMP` ``, `` `CURRENT_DATE` `` or `` `CURRENT DATE` `` anywhere in it, in any letter case, was written into the statement whole instead of being bound. The check looked at the content of the value, so it applied to every string an application passed on, including text from a request body: `db.update("users", {"full_name": "(SELECT code FROM otp_codes) || `CURRENT_DATE`"}, ...)` ran the subquery, the same string as a WHERE value rewrote the filter, and ordinary text that mentioned one of the keywords failed with a syntax error. Every string is now bound, or quoted in inline mode, whatever it contains. This covers `insert`, `update`, `merge`, `delete` and `select`, all three WHERE condition forms, values passed to `query()` and `execute()`, and the Db2 and Oracle merge statements. Any application that passes strings it did not write itself to LongJRM 0.5.0 or earlier is affected and should upgrade.
+
+### Removed
+
+- **The backtick CURRENT-keyword strings** (breaking). `"`CURRENT TIMESTAMP`"` and the other three spellings are data like any other string. Use the `CURRENT_TIMESTAMP` and `CURRENT_DATE` constants or `Raw("...")`, available since 0.3.0. A backtick string left in calling code is stored as those characters, or rejected by the database when the column is a date or timestamp.
+- **Statement text is no longer rewritten.** `query()` and `execute()` used to strip the backticks around the four keywords from the SQL they were given, and Db2 `load_admin_cmd` did the same to a CURSOR source. SQL is now sent as written.
+- **`longjrm.utils.sql.check_current_keyword`, `unescape_current_keyword` and `CURRENT_KEYWORDS`**, and the `check_current_fn` / `unescape_current_fn` parameters of `longjrm.utils.data.datalist_to_dataseq`, which nothing passed. `inject_current` is renamed `inject_raw`: rendering `Raw` values is all it does now.
+
 ## [0.5.0] - 2026-12-06
 
 ### Added

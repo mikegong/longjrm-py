@@ -908,7 +908,7 @@ longjrm/
 The `Db` class provides JSON-based CRUD operations with:
 - JSON data format for column-value pairs
 - Dynamic SQL generation with proper escaping
-- SQL expressions as values via the `Raw` sentinel (`from longjrm import Raw, CURRENT_TIMESTAMP`); legacy backtick CURRENT-keyword strings still supported
+- SQL expressions as values via the `Raw` sentinel (`from longjrm import Raw, CURRENT_TIMESTAMP`); a plain string is always bound as data
 - Placeholder handling varies by database library (`%s` for dbutils, `?` for others)
 
 ### ABC Interface Pattern

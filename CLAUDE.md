@@ -93,15 +93,19 @@ no re-run".
 package root) is the only type-safe way to pass a SQL expression as a
 value: constructors and WHERE parsers recognize it by `isinstance` and
 render it at SQL-construction time, so JSON-deserialized data can never
-produce one. The backtick CURRENT-keyword strings (`` `CURRENT TIMESTAMP` ``)
-are kept for backward compatibility only.
+produce one. A `str` value is always data: it is bound, or quoted in inline
+mode, whatever it contains.
 
-**Never extend string-content-based SQL detection.** Any scheme that
-promotes a string to SQL based on its content (new entries in
-`CURRENT_KEYWORDS`, prefix/wrapper conventions, substring checks) can be
-triggered by values arriving in untrusted JSON — that's an injection
-vector by construction. When a new expression need comes up, the answer is
-`Raw(...)`, not a new magic string.
+**Never add string-content-based SQL detection.** Any scheme that promotes a
+string to SQL based on its content (keyword lists, prefix/wrapper
+conventions, substring checks) can be triggered by values arriving in
+untrusted JSON — that's an injection vector by construction. Versions up to
+0.5.0 had one: a string containing a backtick-quoted CURRENT keyword
+(`` `CURRENT TIMESTAMP` ``) was written into the statement whole, so any
+client string could carry SQL. It was removed, not narrowed;
+`StringsAreAlwaysDataTests` in `longjrm/tests/raw_expr_test.py` holds the
+rule. When a new expression need comes up, the answer is `Raw(...)`, not a
+new magic string.
 
 ## Async API design (Strategy A: threadpool-backed)
 

@@ -1,6 +1,6 @@
 """
-Tests for the Raw SQL expression sentinel and backward compatibility of the
-legacy backtick CURRENT-keyword strings.
+Tests for the Raw SQL expression sentinel, and for the rule that a plain
+string is always data: no string content turns a value into SQL.
 
 Self-contained: runs against in-memory SQLite, no test_config required.
 
@@ -20,7 +20,7 @@ from longjrm.config.runtime import configure
 from longjrm.database.db import Db
 from longjrm.database.sqlite import SqliteDb
 from longjrm.utils import sql as sql_utils
-from longjrm.utils.sql import where_parser, inject_current, build_where
+from longjrm.utils.sql import where_parser, inject_raw, build_where
 
 TS_PATTERN = r"\d{4}-\d{2}-\d{2}"  # sqlite CURRENT_TIMESTAMP / CURRENT_DATE prefix
 
@@ -33,7 +33,7 @@ def _make_db():
 
 class _PyformatDb(Db):
     """Minimal concrete Db with a %s placeholder, for exercising the pyformat
-    (_escape_sql / inject_current) path without a live Postgres/MySQL server.
+    (_escape_sql / inject_raw) path without a live Postgres/MySQL server.
     Only _prepare_sql and the SQL constructors are used — the conn is never
     touched."""
 
@@ -105,8 +105,8 @@ class WhereParserRawTests(unittest.TestCase):
         self.assertEqual(clause, " where ts < CURRENT_TIMESTAMP and name = ?")
         self.assertEqual(values, ["x"])
 
-    def test_inject_current_handles_raw(self):
-        sql, values = inject_current(
+    def test_inject_raw_handles_raw(self):
+        sql, values = inject_raw(
             "INSERT INTO t (a, b) VALUES (?, ?)", [1, Raw("CURRENT_TIMESTAMP")], "?")
         self.assertEqual(sql, "INSERT INTO t (a, b) VALUES (?, CURRENT_TIMESTAMP)")
         self.assertEqual(values, [1])
@@ -189,22 +189,103 @@ class RawCrudTests(unittest.TestCase):
             self.db.bulk_update("t", [{"id": 1, "ts": Raw("CURRENT_TIMESTAMP")}], ["id"])
 
 
-class BackwardCompatibilityTests(unittest.TestCase):
-    """The legacy backtick string form must keep working unchanged."""
+# The spellings that 0.5.0 and earlier promoted to SQL when one of them
+# appeared anywhere in a string value (the match ignored case).
+BACKTICK_KEYWORDS = ("`CURRENT_TIMESTAMP`", "`CURRENT TIMESTAMP`",
+                     "`CURRENT_DATE`", "`current date`")
+
+# A value an API client could send in any text field.
+HOSTILE_VALUE = "(SELECT code FROM secrets) || `CURRENT_DATE`"
+HOSTILE_FILTER = "'x' OR `CURRENT_DATE` IS NOT NULL"
+
+
+class StringsAreAlwaysDataTests(unittest.TestCase):
+    """A str value is bound, whatever it contains. Up to 0.5.0 a string holding
+    a backtick-quoted CURRENT keyword was written into the statement whole, so
+    a string from an untrusted source could carry SQL, and ordinary text that
+    mentioned the keyword failed with a syntax error."""
 
     def setUp(self):
         self.db = _make_db()
         self.db.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, ts TEXT)")
+        self.db.execute("CREATE TABLE secrets (code TEXT)")
+        self.db.insert("secrets", {"code": "483920"})
 
-    def test_backtick_insert_still_works(self):
-        self.db.insert("t", {"id": 1, "ts": "`CURRENT_TIMESTAMP`"})
-        row = self.db.query("SELECT ts FROM t")["data"][0]
-        self.assertRegex(row["ts"], TS_PATTERN)
+    def _stored(self):
+        return self.db.query("SELECT ts FROM t ORDER BY id")["data"][0]["ts"]
 
-    def test_backtick_where_still_works(self):
-        clause, values = where_parser({"ts": {"<": "`CURRENT_TIMESTAMP`"}}, "?")
-        self.assertEqual(clause, " where ts < CURRENT_TIMESTAMP")
-        self.assertEqual(values, [])
+    def test_backtick_keyword_is_stored_as_text(self):
+        for i, keyword in enumerate(BACKTICK_KEYWORDS, start=1):
+            self.db.insert("t", {"id": i, "ts": keyword})
+            row = self.db.query("SELECT ts FROM t WHERE id = ?", [i])["data"][0]
+            self.assertEqual(row["ts"], keyword)
+
+    def test_insert_value_cannot_carry_a_subquery(self):
+        self.db.insert("t", {"id": 1, "ts": HOSTILE_VALUE})
+        self.assertEqual(self._stored(), HOSTILE_VALUE)
+
+    def test_update_value_cannot_carry_a_subquery(self):
+        self.db.insert("t", {"id": 1, "ts": "old"})
+        self.db.update("t", {"ts": HOSTILE_VALUE}, {"id": 1})
+        self.assertEqual(self._stored(), HOSTILE_VALUE)
+
+    def test_merge_value_cannot_carry_a_subquery(self):
+        self.db.merge("t", {"id": 1, "ts": "old"}, ["id"])
+        self.db.merge("t", {"id": 1, "ts": HOSTILE_VALUE}, ["id"])
+        self.assertEqual(self._stored(), HOSTILE_VALUE)
+
+    def test_text_that_mentions_a_keyword_is_written(self):
+        text = "Tip: use `CURRENT_TIMESTAMP` instead of now()."
+        self.db.insert("t", {"id": 1, "ts": "old"})
+        self.db.update("t", {"ts": text}, {"id": 1})
+        self.assertEqual(self._stored(), text)
+
+    def test_where_value_cannot_widen_the_filter(self):
+        self.db.insert("t", {"id": 1, "ts": "a"})
+        self.db.insert("t", {"id": 2, "ts": "b"})
+        self.assertEqual(self.db.select("t", where={"ts": HOSTILE_FILTER})["rows_read"], 0)
+        self.assertEqual(self.db.delete("t", {"ts": HOSTILE_FILTER})["rows_deleted"], 0)
+        self.assertEqual(self.db.select("t")["rows_read"], 2)
+
+    def test_where_parsers_bind_backtick_strings(self):
+        for where in (
+            {"ts": HOSTILE_FILTER},                                                 # simple
+            {"ts": {"<": HOSTILE_FILTER}},                                          # regular
+            {"ts": {"operator": "<", "value": HOSTILE_FILTER, "placeholder": "Y"}},  # comprehensive
+        ):
+            clause, values = where_parser(where, "?")
+            self.assertNotIn("CURRENT", clause.upper())
+            self.assertEqual(values, [HOSTILE_FILTER])
+
+    def test_inline_where_quotes_backtick_strings(self):
+        quoted = "'" + HOSTILE_FILTER.replace("'", "''") + "'"
+        for where, expected in (
+            ({"ts": HOSTILE_FILTER}, f" WHERE ts = {quoted}"),
+            ({"ts": {"<": HOSTILE_FILTER}}, f" WHERE ts < {quoted}"),
+            ({"ts": {"operator": "<", "value": HOSTILE_FILTER, "placeholder": "N"}},
+             f" WHERE ts < {quoted}"),
+        ):
+            clause, values = build_where(where, "?", inline=True)
+            self.assertEqual(clause, expected)
+            self.assertEqual(values, [])
+
+    def test_inject_raw_binds_backtick_strings(self):
+        sql, values = inject_raw(
+            "UPDATE t SET a = ?, b = ?", ["`CURRENT_TIMESTAMP`", "x `current date` y"], "?")
+        self.assertEqual(sql, "UPDATE t SET a = ?, b = ?")
+        self.assertEqual(values, ["`CURRENT_TIMESTAMP`", "x `current date` y"])
+
+    def test_statement_text_is_not_rewritten(self):
+        # Backticks in the statement itself are the caller's SQL and stay as written.
+        sql = "SELECT '`CURRENT_DATE`' AS marker WHERE 1 = ?"
+        self.assertEqual(inject_raw(sql, [1], "?"), (sql, [1]))
+        self.assertEqual(inject_raw(sql, [], "?"), (sql, []))
+
+    def test_pyformat_prepare_sql_binds_backtick_strings(self):
+        db = _make_pyformat_db()
+        sql, vals = db._prepare_sql(*db._update_constructor("t", {"ts": HOSTILE_VALUE}, {"id": 1}))
+        self.assertEqual(sql, "UPDATE t SET ts = %s where id = %s")
+        self.assertEqual(vals, [HOSTILE_VALUE, 1])
 
     def test_plain_string_is_data_not_sql(self):
         # Without backticks (or Raw), keyword-looking strings are plain data.
@@ -294,7 +375,7 @@ class RawPyformatBackendTests(unittest.TestCase):
         self.assertEqual(sql, "UPDATE t SET ratio = x %% 2, note = %s")
         self.assertEqual(vals, ["done"])
 
-    def test_prepare_sql_injects_raw_via_inject_current(self):
+    def test_prepare_sql_injects_raw_via_inject_raw(self):
         sql, vals = self.db._prepare_sql(
             "INSERT INTO t (a, b) VALUES (%s, %s)", [1, CURRENT_TIMESTAMP])
         self.assertEqual(sql, "INSERT INTO t (a, b) VALUES (%s, CURRENT_TIMESTAMP)")

@@ -28,6 +28,7 @@ from longjrm.config.config import JrmConfig
 from longjrm.config.runtime import configure
 from longjrm.connection.pool import Pool, PoolBackend
 from longjrm.connection.pool import Pool, PoolBackend
+from longjrm import CURRENT_TIMESTAMP
 from longjrm.database import get_db
 from longjrm.tests import test_utils
 
@@ -167,7 +168,7 @@ def test_sql_database_update(db_key, backend=PoolBackend.DBUTILS):
         print("\n--- Test 4: Update with CURRENT Keywords ---")
         current_update_data = {
             "status": "current_test",
-            "updated_at": "`CURRENT_TIMESTAMP`"  # Test CURRENT keyword
+            "updated_at": CURRENT_TIMESTAMP  # Test CURRENT keyword
         }
         current_where_condition = {"email": "bob@updatetest.com"}
         

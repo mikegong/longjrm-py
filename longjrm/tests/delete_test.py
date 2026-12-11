@@ -28,6 +28,7 @@ from longjrm.config.config import JrmConfig
 from longjrm.config.runtime import configure
 from longjrm.connection.pool import Pool, PoolBackend
 
+from longjrm import CURRENT_TIMESTAMP
 from longjrm.database import get_db
 from longjrm.tests import test_utils
 
@@ -296,7 +297,7 @@ def test_sql_database(db_key, backend=PoolBackend.DBUTILS):
                 "status": "temp",
                 "metadata": {"test": "current"},
                 "tags": "test",
-                "created_at": "`CURRENT_TIMESTAMP`"
+                "created_at": CURRENT_TIMESTAMP
             }
             
             insert_result = db.insert("test_users", current_record)
