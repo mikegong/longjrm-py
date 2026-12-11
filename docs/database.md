@@ -518,7 +518,9 @@ bound" LIMIT.
 > written — the table, `columns`, `group_by`, `order_by`, and the *keys* of
 > `where` (column names and operators): fill them from code, and map what a
 > client chooses (a sort, a set of fields, a filter) onto names you wrote,
-> as the GraphQL-style examples below do.
+> as the GraphQL-style examples below do. The keys of `data` are checked:
+> `insert`, `update` and `merge` refuse one that is not a column name (see
+> [A data key is always a column name](#a-data-key-is-always-a-column-name)).
 
 ### Database-Specific Select Examples
 
@@ -769,6 +771,44 @@ SQL. That form is removed. Code that still passes one now stores those
 characters as text, or gets a type error from the database when the column is a
 date or timestamp: replace it with `CURRENT_TIMESTAMP`, `CURRENT_DATE` or
 `Raw("...")`.
+
+#### A data key is always a column name
+
+The keys of `data` become the column names of the statement. A name cannot be
+bound as a parameter, so it is written into the SQL text. `insert`, `update`,
+`merge` and `bulk_update` therefore refuse a key that is not a name, before any
+statement is built:
+
+```python
+db.update("notes", {"title = (SELECT email FROM users LIMIT 1), folder": "x"}, {"id": 1})
+# ValueError: Not a column name: 'title = (SELECT email FROM users LIMIT 1), folder'. ...
+```
+
+A name is one of:
+
+- a plain name: letters, digits and `_`, not starting with a digit. `$`, `#`
+  and `@` are allowed after the first character, as Db2, Oracle and SQL Server
+  allow them;
+- a quoted name, for a reserved word or mixed case: `"Mixed Case"`,
+  `` `order` `` or `[order]`, in the quoting your engine uses;
+- names joined by dots: `n.title`.
+
+The check also covers the `key_columns` and `update_columns` of a merge and
+the column names `bulk_load` takes from the header line of a file. Whether the
+column exists is left to the database, which raises its own error for an
+unknown one.
+
+Up to 0.6.0 a key was written as given, so the example above ran as
+`UPDATE notes SET title = (SELECT ...), folder = ?`: an application that passed
+a request body on as `data` let the client write SQL. The check makes such a
+key an error. It does not decide which columns a client may write: an
+application that takes `data` from a request still chooses those itself. To
+set a column from an expression, give the expression as the value:
+`{"n": Raw("n + 1")}`.
+
+The table name, `columns`, `group_by`, `order_by`, `return_columns` and the
+keys of `where` are not checked. They may be expressions, and are SQL written
+by the calling code.
 
 ### Parameter Binding and Security
 

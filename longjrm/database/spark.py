@@ -236,6 +236,7 @@ class SparkDb(Db):
             return {"status": 0, "message": "No data to insert", "data": [], "count": 0}
         
         columns = list(data.keys())
+        sql_utils.check_column_names(columns)
         column_list = ", ".join(columns)
         
         try:
@@ -273,6 +274,7 @@ class SparkDb(Db):
         try:
             # Get column names from first row
             columns = list(data_list[0].keys())
+            sql_utils.check_column_names(columns)
             column_list = ", ".join(columns)
             row_placeholder = "(" + ", ".join(['%s' for _ in columns]) + ")"
             
@@ -306,6 +308,7 @@ class SparkDb(Db):
         so return_columns raises NotImplementedError, as on other engines without it.
         """
         self._check_return_columns(return_columns, "UPDATE")
+        sql_utils.check_column_names(data)
         if not self._check_delta_support():
             # Error contract: raise rather than return status -1 — an unchecked
             # sentinel inside pool.transaction() would commit partial work.
@@ -400,6 +403,7 @@ class SparkDb(Db):
             
             # Get all column names from first row
             all_columns = list(data_list[0].keys())
+            sql_utils.check_column_names(all_columns, key_columns, update_columns)
             
             # Determine update columns
             if update_columns is None:

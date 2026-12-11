@@ -1053,6 +1053,7 @@ class Db(ABC):
         # expected to pass uniformly-shaped rows: a row with the same count but
         # different/reordered keys would bind to the wrong columns without error.
         columns = list(data_list[0].keys())
+        sql_utils.check_column_names(columns)
         str_col = ', '.join(columns)
         placeholders = [self.placeholder for _ in columns]
         str_qm = ', '.join(placeholders)
@@ -1098,6 +1099,7 @@ class Db(ABC):
             return_columns = []
 
         columns = list(data.keys())
+        sql_utils.check_column_names(columns)
         str_col = ', '.join(columns)
 
         # Raw expressions are rendered into the SQL here (no placeholder, no
@@ -1296,6 +1298,8 @@ class Db(ABC):
         if not update_columns:
             return {"status": 0, "message": "No columns to update found in data", "count": 0}
 
+        sql_utils.check_column_names(update_columns, key_columns)
+
         # Construct SQL
         sql = self._construct_bulk_update_sql(table, update_columns, key_columns)
         
@@ -1363,6 +1367,8 @@ class Db(ABC):
         Returns:
             tuple of (sql_query, values_array)
         """
+        sql_utils.check_column_names(data)
+
         update_str = ''
         list_val = []
 
@@ -1473,7 +1479,11 @@ class Db(ABC):
         
         if not key_columns:
             raise ValueError("key_columns cannot be empty for merge operation")
-        
+
+        # The statement takes its column names from the record, or from the first
+        # record of a list: _bulk_merge refuses a later record that would change it.
+        sql_utils.check_column_names(data[0] if isinstance(data, list) else data)
+
         # Handle both single record and bulk merge
         if isinstance(data, list):
             return self._bulk_merge(table, data, key_columns, no_update=no_update)

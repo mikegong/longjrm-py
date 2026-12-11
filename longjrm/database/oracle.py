@@ -56,6 +56,7 @@ class OracleDb(Db):
         row_count = len(data_list)
         first_row = data_list[0]
         columns = list(first_row.keys())
+        sql_utils.check_column_names(columns)
         str_col = ', '.join(columns)
         
         # Oracle requires :1, :2, etc for positional args in executemany
@@ -154,6 +155,7 @@ class OracleDb(Db):
         # only the write is ours. _write_batch is the seam it offers for exactly this.
         def _direct_path(rows):
             cols = list(rows[0].keys())
+            sql_utils.check_column_names(cols)
             binds = ', '.join(f":{i + 1}" for i in range(len(cols)))
             sql = (f"INSERT /*+ APPEND_VALUES */ INTO {target} "
                    f"({', '.join(cols)}) VALUES ({binds})")
@@ -266,6 +268,7 @@ class OracleDb(Db):
         
         first_row = data_list[0]
         data_keys = list(first_row.keys())
+        sql_utils.check_column_names(data_keys, key_columns, update_columns)
         
         # Verify all key_columns are present in data
         keys_set = set(data_keys)

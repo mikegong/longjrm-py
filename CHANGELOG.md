@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A data key can no longer become SQL** (behavior change). The keys of `data` are the column names of the statement, and a name cannot be bound as a parameter, so they are written into the SQL text. Up to 0.6.0 they were written as given: `db.update("notes", {"title = (SELECT email FROM users LIMIT 1), folder": "x"}, {"id": 1})` ran as `UPDATE notes SET title = (SELECT ...), folder = ?`, so an application that passed a request body on as `data` let the client write SQL, even though every value was bound. `insert()`, `update()`, `merge()` and `bulk_update()` now raise `ValueError` for a key that is not a column name, before any statement is built, on every engine. A name is a plain name (letters, digits and `_`, with `$`, `#` and `@` allowed after the first character), a quoted name (`"Mixed Case"`, `` `order` ``, `[order]`), or names joined by dots (`n.title`). The check also covers the `key_columns` and `update_columns` of the Db2, Oracle, SQL Server and Spark merges, and the column names `bulk_load` takes from the header line of a file. Code that used a key to carry an expression (`{"n = n + 1, m": 5}`) must use `Raw`: `{"n": Raw("n + 1"), "m": 5}`. Whether a column exists is still left to the database, and which columns a client may write is still the application's decision. The table name, `columns`, `group_by`, `order_by`, `return_columns` and the keys of `where` are unchanged: they are SQL written by the calling code. The check itself is `longjrm.utils.sql.check_column_names`; `longjrm/tests/test_column_names.py` holds the rule for each engine without a database.
+
 ## [0.6.0] - 2026-12-10
 
 ### Security

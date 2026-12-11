@@ -6,6 +6,7 @@ escaping, and database-specific transformations.
 """
 
 import logging
+import re
 from longjrm.utils.data import replace_nth
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,41 @@ class Raw:
 # underscore forms).
 CURRENT_TIMESTAMP = Raw("CURRENT_TIMESTAMP")
 CURRENT_DATE = Raw("CURRENT_DATE")
+
+
+# A column name as a statement may carry it: a plain name, a quoted name
+# ("...", `...` or [...]), or several of them joined by dots (t.col). A plain
+# name may hold $, # and @ after its first character, which Db2, Oracle and
+# SQL Server allow. A quoted name may not hold a quote character, a backslash
+# or a control character, so it cannot end early on any engine.
+_PLAIN_NAME = r'[^\W\d][\w$#@]*'
+_QUOTED_BODY = r'[^"`\[\]\\\x00-\x1f]+'
+_NAME_PART = rf'(?:{_PLAIN_NAME}|"{_QUOTED_BODY}"|`{_QUOTED_BODY}`|\[{_QUOTED_BODY}\])'
+_COLUMN_NAME = re.compile(rf'{_NAME_PART}(?:\.{_NAME_PART})*')
+
+
+def check_column_names(*name_lists):
+    """
+    Raise ``ValueError`` for anything that is not a column name.
+
+    The keys of the data given to insert(), update() and merge() become the
+    column names of the statement. A name cannot be bound as a parameter, so it
+    is written into the SQL text, and a key that is more than a name would run
+    as SQL: ``{"title = (SELECT ...), folder": "x"}`` is a valid SET list. Every
+    statement built from keys passes them through here first, so a key is
+    always a column name, as a plain string is always data. Whether the column
+    exists is left to the database.
+
+    Each argument is an iterable of names (a dict yields its keys); None is
+    skipped.
+    """
+    for names in name_lists:
+        for name in names or ():
+            if not isinstance(name, str) or not _COLUMN_NAME.fullmatch(name):
+                raise ValueError(
+                    f"Not a column name: {name!r:.200}. The keys of the data passed to "
+                    f"insert, update and merge are written into the statement as column "
+                    f"names: use a plain name, a quoted name, or names joined by dots.")
 
 
 def inject_raw(sql, values, placeholder):
