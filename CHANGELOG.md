@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
 ### Security
 
 - **A string value can no longer become SQL** (behavior change). Up to 0.5.0, a string that contained `` `CURRENT_TIMESTAMP` ``, `` `CURRENT TIMESTAMP` ``, `` `CURRENT_DATE` `` or `` `CURRENT DATE` `` anywhere in it, in any letter case, was written into the statement whole instead of being bound. The check looked at the content of the value, so it applied to every string an application passed on, including text from a request body: `db.update("users", {"full_name": "(SELECT code FROM otp_codes) || `CURRENT_DATE`"}, ...)` ran the subquery, the same string as a WHERE value rewrote the filter, and ordinary text that mentioned one of the keywords failed with a syntax error. Every string is now bound, or quoted in inline mode, whatever it contains. This covers `insert`, `update`, `merge`, `delete` and `select`, all three WHERE condition forms, values passed to `query()` and `execute()`, and the Db2 and Oracle merge statements. Any application that passes strings it did not write itself to LongJRM 0.5.0 or earlier is affected and should upgrade.
