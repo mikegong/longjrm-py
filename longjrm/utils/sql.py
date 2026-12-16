@@ -438,7 +438,9 @@ def parse_single_condition(condition, param_index, placeholder, inline=False):
     column = list(condition.keys())[0]
     value = condition[column]
     
-    if not isinstance(value, dict):
+    if column.startswith('$'):      # an operator inside an operator
+        return operator_condition_parser(condition, param_index, placeholder, inline)
+    elif not isinstance(value, dict):
         return simple_condition_parser(condition, param_index, placeholder, inline)
     else:
         keys = value.keys()

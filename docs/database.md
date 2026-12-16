@@ -1115,6 +1115,19 @@ where = {
     }
 }
 
+# $and, $or and $not may be nested. Two OR groups:
+where = {"$and": [
+    {"$or": [{"title": {"LIKE": "%tea%"}}, {"author": {"LIKE": "%tea%"}}]},
+    {"$or": [{"platform": "web"}, {"url": {"LIKE": "%web%"}}]},
+]}   # -> ((title LIKE ? OR author LIKE ?) AND (platform = ? OR url LIKE ?))
+
+# (A AND B) OR C. Keys of one dict in an $or list are alternatives too:
+# {"$or": [{"a": 1, "b": 2}]} is (a = ? OR b = ?), so write the AND as $and.
+where = {"$or": [
+    {"$and": [{"title": "tea"}, {"platform": "web"}]},
+    {"author": "li"},
+]}   # -> ((title = ? AND platform = ?) OR author = ?)
+
 # GraphQL-style comprehensive conditions
 where = {
     "search_score": {
