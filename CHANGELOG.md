@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-15
+
+### Fixed
+
+- **`$and`, `$or` and `$not` can be nested.** An operator inside another operator was taken for a column name, so `{"$and": [{"$or": [...]}, {"$or": [...]}]}` rendered `($or = ? AND $or = ?)` with dicts as the values, and the database refused the statement. A WHERE dict holds one `"$or"` key, so there was no way to AND two OR groups, or to write `(A AND B) OR C`. Operators now nest to any depth, in bound and inline mode, in every place that takes a WHERE condition, including the `conditions` list of `merge_select()`. Conditions that worked before render the same SQL. `longjrm/tests/test_nested_conditions.py` holds it without a server.
+
 ## [0.6.1] - 2026-12-10
 
 ### Security

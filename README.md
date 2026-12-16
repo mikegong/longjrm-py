@@ -363,6 +363,18 @@ db.select("users", where={"role": {"IN": ["admin", None]}})  # role IN (?) OR ro
 # Logical operators
 db.select("users", where={"$or": [{"status": "active"}, {"role": "admin"}]})
 
+# ... may be nested. Two OR groups go inside an $and:
+db.select("users", where={"$and": [
+    {"$or": [{"status": "active"}, {"role": "admin"}]},
+    {"$or": [{"city": "Toronto"}, {"city": "Boston"}]},
+]})
+# (A AND B) OR C. Keys of one dict in an $or list are alternatives too, so the
+# AND has to be written as $and:
+db.select("users", where={"$or": [
+    {"$and": [{"status": "active"}, {"age": {">=": 18}}]},
+    {"role": "admin"},
+]})
+
 # SQL expressions as values (rendered into SQL, never bound) — see below
 from longjrm import Raw, CURRENT_DATE
 db.select("events", where={"created_at": {">=": Raw("CURRENT_DATE - 7")}})
