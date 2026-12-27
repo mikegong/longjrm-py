@@ -191,6 +191,14 @@ class AsyncDb:
                 dynamic_param,
             )
 
+    async def table_columns(self, table):
+        async with self._lock:
+            return await asyncio.to_thread(self._sync.table_columns, table)
+
+    async def truncate(self, table):
+        async with self._lock:
+            return await asyncio.to_thread(self._sync.truncate, table)
+
     async def bulk_load(self, table, load_info=None, *, command=None):
         async with self._lock:
             return await asyncio.to_thread(

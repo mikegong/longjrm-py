@@ -203,6 +203,29 @@ Execute DDL or DML statement without returning rows.
 result = db.execute(sql, arr_values=None)
 ```
 
+##### truncate()
+
+Empty a table, faster than `delete(table)`.
+
+```python
+result = db.truncate(table)
+```
+
+On MySQL, Oracle and Db2 it cannot be rolled back: MySQL and Oracle commit the transaction with it, and Db2 takes it only as a transaction's first statement. SQLite has no `TRUNCATE`: the rows are deleted.
+
+#### What the Database Has
+
+##### table_columns()
+
+```python
+db.table_columns("dw.orders")     # ['id', 'amount', 'created_at']
+db.table_columns("dw.nowhere")    # []
+```
+
+The names of a table's or view's columns, in their order and in lower case; an empty list when there is no such table. They are read from the database's catalog, which shows a table to an account that holds any privilege on it, so a table the account may write and not read is found. The name is written as a statement would carry it: `table` or `schema.table`, quoted or not. A synonym is not followed.
+
+`GenericDb` raises `NotImplementedError`: it does not know its database's catalog.
+
 #### Streaming Methods
 
 ##### stream_query()
@@ -217,6 +240,8 @@ for row_num, row_dict, status in db.stream_query(sql, arr_values=None, max_error
 
 **Yields:** `tuple(row_number: int, row_data: dict, status: int)`
 
+On PostgreSQL the rows are fetched from a server-side cursor 1,000 at a time.
+
 ##### stream_query_batch()
 
 Stream results in batches.
@@ -226,6 +251,8 @@ for total_rows, batch, status in db.stream_query_batch(sql, arr_values=None,
                                                         batch_size=1000, max_error_count=0):
     process_batch(batch)  # batch is list of dicts
 ```
+
+`batch_size` is the length of the lists you get. It does not change how the rows are fetched, so a larger one does not read faster.
 
 ##### stream_insert()
 

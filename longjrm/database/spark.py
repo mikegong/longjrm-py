@@ -62,6 +62,13 @@ class SparkDb(Db):
                 logger.warning("Delta Lake not available. MERGE/UPDATE/DELETE on Delta tables disabled.")
         return self._delta_enabled
     
+    def table_columns(self, table):
+        """See Db.table_columns()."""
+        self._table_name(table)
+        if not self.spark.catalog.tableExists(table):
+            return []
+        return [name.lower() for name in self.spark.table(table).columns]
+
     def get_cursor(self):
         """
         Spark doesn't use DB-API cursors.

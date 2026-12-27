@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
+### Added
+
+- **`table_columns(table)`** returns the names of a table's columns in their order, read from the database's catalog, and an empty list for a table that is not there, on every engine but `GenericDb`. A catalog shows a table to an account that holds any privilege on it, so a table the account may write and not read is found, where `SELECT * FROM t WHERE 1 = 0` fails just as it does for a missing one. The name is written as a statement would carry it, quoted or not.
+- **`truncate(table)`** empties a table in each engine's own spelling: Db2 needs `IMMEDIATE`, and SQLite, which has no `TRUNCATE`, deletes the rows.
+
+`AsyncDb` has both. `longjrm/tests/test_catalog.py` holds the statement each engine is sent, without a server.
+
+### Fixed
+
+- **`bulk_load` on SQL Server takes a query that starts with a `WITH` clause.** The `INSERT` was put before the whole query, where SQL Server does not accept it; it now stands after the `WITH` clause, before the main `SELECT`. As on every engine, such a query needs `source_type: 'cursor'`.
+- **Streaming from PostgreSQL makes one round trip per 1,000 rows instead of one per row.** `stream_query()` read its server-side cursor with `fetchone()`, which asks the server for every single row, so a stream spent most of its time waiting for the network, and so did everything built on it: `stream_query_batch`, `stream_select`, `stream_to_csv` and a query piped into a `stream_*` write. 30,000 rows from a server on the same machine took 3.2 s and now take 0.14 s; the farther the server, the greater the difference. Rows, their numbers, `max_error_count` and `reject_sink` are unchanged: a value Python cannot hold, such as a timestamp of `infinity`, is still an error of its own row and no other. Up to 1,000 rows are now held in memory at a time. `longjrm/tests/test_postgres_stream_fetch.py` holds it without a server.
+
 ## [0.6.2] - 2026-12-15
 
 ### Fixed

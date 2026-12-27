@@ -1946,6 +1946,12 @@ class Db:
     
     def merge(self, table: str, data: dict, key_columns: list) -> dict
     """UPSERT operation with key-based conflict resolution"""
+
+    def truncate(self, table: str) -> dict
+    """Empty a table"""
+
+    def table_columns(self, table: str) -> list
+    """Names of a table's columns from the catalog; [] when there is no such table"""
 ```
 
 ### Response Format

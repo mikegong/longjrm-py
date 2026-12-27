@@ -13,6 +13,46 @@ from longjrm.utils import sql as sql_utils
 logger = logging.getLogger(__name__)
 
 
+class _StreamCursor:
+    """
+    A server-side cursor whose fetchone() reads ahead.
+
+    psycopg's own fetchone() asks the server for every single row. Here the rows come
+    ``read_ahead`` at a time, through a client-side cursor, which turns them into Python
+    values one by one: a value Python cannot hold (a timestamp of 'infinity') costs its own
+    row and no other.
+    """
+
+    read_ahead = 1000
+
+    def __init__(self, conn, name):
+        self._cur = conn.cursor(name=name, row_factory=psycopg_rows.dict_row, withhold=True)
+        self._rows = conn.cursor(row_factory=psycopg_rows.dict_row)
+        self._fetch = psycopg_sql.SQL("FETCH FORWARD {} FROM {}").format(
+            psycopg_sql.Literal(self.read_ahead), psycopg_sql.Identifier(name))
+        self._left = 0
+
+    def __getattr__(self, name):
+        return getattr(self._cur, name)
+
+    def __iter__(self):
+        return iter(self.fetchone, None)
+
+    def fetchone(self):
+        if not self._left:
+            self._rows.execute(self._fetch, prepare=False)
+            self._left = self._rows.rowcount
+            if not self._left:
+                return None
+        self._left -= 1
+        try:
+            return self._rows.fetchone()
+        except Exception:
+            if self._left:
+                self._rows.scroll(1)     # still on the row that failed
+            raise
+
+
 class PostgresDb(Db):
     """
     PostgreSQL-specific database implementation.
@@ -32,8 +72,16 @@ class PostgresDb(Db):
         """Get a PostgreSQL server-side cursor for memory-efficient streaming."""
         # psycopg3: Server-side cursors are created by providing a name
         # withhold=True allows the cursor to survive commits
-        return self.conn.cursor(name=cursor_name, row_factory=psycopg_rows.dict_row, withhold=True)
-    
+        return _StreamCursor(self.conn, cursor_name)
+
+    def table_columns(self, table):
+        """See Db.table_columns(). to_regclass finds the table as a statement does: by the
+        search path, temporary tables included."""
+        self._table_name(table)
+        return self._column_names(self.query(
+            "SELECT attname AS column_name FROM pg_catalog.pg_attribute WHERE attrelid = to_regclass(%s) "
+            "AND attnum > 0 AND NOT attisdropped ORDER BY attnum", [table]))
+
     def supports_returning(self):
         """PostgreSQL supports RETURNING clause."""
         return True

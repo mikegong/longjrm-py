@@ -20,6 +20,13 @@ class Db2Db(Db):
     _merge_select_style = 'merge_into'
     _merge_select_else_clause = 'ELSE IGNORE'
 
+    _catalog_columns = ("syscat.columns", "tabschema", "tabname", "colname", "colno")
+    _current_schema = "CURRENT SCHEMA"
+    _fold_name = staticmethod(str.upper)
+
+    # Db2 asks for the word: there is no other way to say that it cannot be undone.
+    _truncate_sql = "TRUNCATE TABLE {} IMMEDIATE"
+
     def __init__(self, client):
         super().__init__(client)
         self.placeholder = '?' # Db2 uses ? as placeholder

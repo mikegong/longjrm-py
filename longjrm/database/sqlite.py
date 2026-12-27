@@ -26,6 +26,8 @@ class SqliteDb(Db):
     # SQLite has no OFFSET without LIMIT; a negative LIMIT means "no upper bound".
     _limit_all = -1
 
+    _truncate_sql = "DELETE FROM {}"
+
     def __init__(self, client):
         """Initialize SQLite database connection."""
         super().__init__(client)
@@ -43,6 +45,13 @@ class SqliteDb(Db):
         if isinstance(value, list):
             return json.dumps(value, ensure_ascii=False)
         return super()._process_value(value)
+
+    def table_columns(self, table):
+        """See Db.table_columns()."""
+        *schema, name = self._table_name(table)
+        return self._column_names(self.query(
+            f"SELECT name AS column_name FROM pragma_table_info({', '.join('?' for _ in [name, *schema])}) "
+            f"ORDER BY cid", [name, *schema]))
 
     def get_cursor(self):
         """Get a SQLite cursor with Row factory for dictionary-style access."""

@@ -16,6 +16,10 @@ class OracleDb(Db):
     _merge_select_style = 'merge_into'
     _merge_select_use_as = False
 
+    _catalog_columns = ("all_tab_columns", "owner", "table_name", "column_name", "column_id")
+    _current_schema = "SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')"
+    _fold_name = staticmethod(str.upper)
+
     def __init__(self, client):
         super().__init__(client)
         # Oracle uses :key or :1, :2 placeholders. 

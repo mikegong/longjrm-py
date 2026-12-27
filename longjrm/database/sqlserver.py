@@ -1,5 +1,6 @@
 import logging
 import json
+import re
 from longjrm.database.db import Db
 from longjrm.utils import sql as sql_utils
 import traceback
@@ -39,12 +40,47 @@ class SqlServerDb(Db):
         """Get a cursor optimized for streaming."""
         return self.conn.cursor()
 
+    def table_columns(self, table):
+        """See Db.table_columns(). OBJECT_ID finds the table as a statement does: the names
+        compare by the database's collation, and one without a schema is looked for in the
+        user's own and then in dbo."""
+        self._table_name(table)
+        return self._column_names(self.query(
+            "SELECT name AS column_name FROM sys.columns WHERE object_id = OBJECT_ID(?) ORDER BY column_id", [table]))
+
     def supports_returning(self):
         """
         SQL Server returns written rows via the OUTPUT clause.
         We handle this in _construct_insert_sql and _construct_update_sql.
         """
         return True
+
+    # What decides where a query's main SELECT begins; comments, strings and quoted names are
+    # matched so that nothing inside them does.
+    _QUERY_TOKEN = re.compile(r"""--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|"[^"]*"|\[[^\]]*\]|[()]|\b(?:WITH|SELECT)\b""",
+                              re.IGNORECASE | re.DOTALL)
+
+    @classmethod
+    def _insert_from_query(cls, insert, query):
+        """
+        ``insert`` and ``query`` as one statement. Where the query starts with a WITH clause,
+        SQL Server takes the INSERT after it, before the main SELECT: the first one outside
+        parentheses, since every common table expression stands in its own.
+        """
+        depth, with_clause = 0, False
+        for token in cls._QUERY_TOKEN.finditer(query):
+            word = token[0].upper()
+            if word == "WITH":
+                with_clause = True
+            elif word == "SELECT" and depth == 0:
+                return f"{query[:token.start()]}{insert} {query[token.start():]}"
+            elif word == "(":
+                if not with_clause:
+                    break
+                depth += 1
+            elif word == ")":
+                depth -= 1
+        return f"{insert} {query}"
 
     def bulk_load(self, table, load_info=None, *, command=None):
         """Bulk load into SQL Server -- pure SQL / pure driver, no external utility.
@@ -54,7 +90,8 @@ class SqlServerDb(Db):
         which needs the file to live there and the caller to hold ADMINISTER BULK
         OPERATIONS. Neither is something a driver can assume. What it can always reach:
 
-          cursor source -> INSERT INTO t (cols) SELECT ...      (one in-engine statement)
+          cursor source -> INSERT INTO t (cols) SELECT ...      (one in-engine statement;
+                           a query's WITH clause goes before the INSERT)
           file source   -> parameter-array binding via pyodbc's fast_executemany, which
                            sends a whole batch in one round trip instead of a statement
                            per row
@@ -95,7 +132,7 @@ class SqlServerDb(Db):
         if source_type == 'cursor':
             col_clause = f" ({', '.join(columns)})" if columns else ""
             logger.info(f"SQL Server bulk load into {target} from a query")
-            return self.execute(f"INSERT INTO {target}{col_clause} {source}")
+            return self.execute(self._insert_from_query(f"INSERT INTO {target}{col_clause}", source))
 
         # File source: the base class owns the parsing (and the shared option names);
         # only the write is ours, through the _write_batch seam.
