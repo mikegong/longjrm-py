@@ -74,6 +74,14 @@ class PostgresDb(Db):
         # withhold=True allows the cursor to survive commits
         return _StreamCursor(self.conn, cursor_name)
 
+    def table_columns(self, table):
+        """See Db.table_columns(). to_regclass finds the table as a statement does: by the
+        search path, temporary tables included."""
+        self._table_name(table)
+        return self._column_names(self.query(
+            "SELECT attname AS column_name FROM pg_catalog.pg_attribute WHERE attrelid = to_regclass(%s) "
+            "AND attnum > 0 AND NOT attisdropped ORDER BY attnum", [table]))
+
     def supports_returning(self):
         """PostgreSQL supports RETURNING clause."""
         return True

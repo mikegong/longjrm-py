@@ -23,6 +23,9 @@ class MySQLDb(Db):
     # rows" is the largest BIGINT UNSIGNED.
     _limit_all = 18446744073709551615
 
+    _catalog_columns = ("information_schema.columns", "table_schema", "table_name", "column_name", "ordinal_position")
+    _current_schema = "DATABASE()"
+
     def get_cursor(self):
         """Get a MySQL DictCursor for query execution."""
         return self.conn.cursor(pymysql.cursors.DictCursor)

@@ -270,6 +270,55 @@ class Db(ABC):
     def _release_savepoint_sql(self, name):
         return f"RELEASE SAVEPOINT {name}"
     
+    # -------------------------------------------------------------------------
+    # What the database has
+    # -------------------------------------------------------------------------
+    # Where an engine's catalog lists the columns of its tables: the view, and its columns
+    # for the schema, the table, the column's name and its position. None: this class does
+    # not know the catalog.
+    _catalog_columns = None
+    _current_schema = None    # the schema of a table named without one, as SQL
+    _fold_name = staticmethod(lambda name: name)    # how the catalog keeps a name that is not quoted
+
+    def _table_name(self, table):
+        """The parts of ``table`` as the catalog keeps them: its schema where it names one, and its name."""
+        try:
+            parts = sql_utils.name_parts(table)
+        except ValueError:
+            parts = []
+        if not 0 < len(parts) <= 2:
+            raise ValueError(f"Not a table name: {table!r:.200}")
+        return [text if quoted else self._fold_name(text) for text, quoted in parts]
+
+    def table_columns(self, table):
+        """
+        The names of a table's or view's columns, in their order and in lower case, as in
+        the ``columns`` of every result; an empty list when there is no such table.
+
+        They are read from the database's catalog, which shows a table to an account that
+        holds any privilege on it. So a table the account may write and not read is found,
+        where a SELECT of it fails just as it does for a table that is not there.
+
+        Args:
+            table: the name as a statement would carry it: ``table`` or ``schema.table``,
+                quoted or not. A synonym is not followed.
+        Raises:
+            ValueError: ``table`` is not such a name.
+            NotImplementedError: a GenericDb, whose catalog is not known.
+        """
+        *schema, name = self._table_name(table)
+        if self._catalog_columns is None:
+            raise NotImplementedError(f"{type(self).__name__} does not know where its database lists its tables")
+        view, in_schema, of_table, column, position = self._catalog_columns
+        found = self.select(view, [f"{column} AS column_name"],
+                            {in_schema: schema[0] if schema else sql_utils.Raw(self._current_schema), of_table: name},
+                            {"order_by": [position], "limit": 0})
+        return self._column_names(found)
+
+    @staticmethod
+    def _column_names(found):
+        return [row["column_name"].lower() for row in found["data"]]
+
     def supports_returning(self):
         """
         Return True if INSERT and UPDATE can hand back the rows they wrote
@@ -1455,6 +1504,16 @@ class Db(ABC):
         # Construct DELETE statement
         sql = f"DELETE FROM {table}{where_str}"
         return sql, where_values
+
+    _truncate_sql = "TRUNCATE TABLE {}"
+
+    def truncate(self, table):
+        """
+        Empty a table, faster than ``delete(table)``. On MySQL, Oracle and Db2 it cannot be
+        rolled back: MySQL and Oracle commit the transaction with it, and Db2 takes it only
+        as a transaction's first statement. SQLite has no TRUNCATE and deletes the rows.
+        """
+        return self.execute(self._truncate_sql.format(table))
 
     @staticmethod
     def _no_update_flag(no_update):

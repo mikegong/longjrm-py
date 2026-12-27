@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`table_columns(table)`** returns the names of a table's columns in their order, read from the database's catalog, and an empty list for a table that is not there, on every engine but `GenericDb`. A catalog shows a table to an account that holds any privilege on it, so a table the account may write and not read is found, where `SELECT * FROM t WHERE 1 = 0` fails just as it does for a missing one. The name is written as a statement would carry it, quoted or not.
+- **`truncate(table)`** empties a table in each engine's own spelling: Db2 needs `IMMEDIATE`, and SQLite, which has no `TRUNCATE`, deletes the rows.
+
+`AsyncDb` has both. `longjrm/tests/test_catalog.py` holds the statement each engine is sent, without a server.
+
 ### Fixed
 
 - **`bulk_load` on SQL Server takes a query that starts with a `WITH` clause.** The `INSERT` was put before the whole query, where SQL Server does not accept it; it now stands after the `WITH` clause, before the main `SELECT`. As on every engine, such a query needs `source_type: 'cursor'`.

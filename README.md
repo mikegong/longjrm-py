@@ -89,6 +89,7 @@ This innovative approach circumvents the limitations often encountered with trad
 ### Core Operations
 -   **CRUD**: Simple `insert`, `select`, `update`, `delete`, `merge` (upsert) methods.
 -   **Querying**: `query()` for standard fetches, with automatic dictionary row conversion.
+-   **Tables**: `truncate()` in each engine's own spelling; `table_columns()` to see a table's columns as the database has them.
 -   **Transactions**: `commit`, `rollback`, and context managers (`with pool.transaction() as tx:`).
 
 ### Advanced Operations

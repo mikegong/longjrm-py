@@ -40,6 +40,14 @@ class SqlServerDb(Db):
         """Get a cursor optimized for streaming."""
         return self.conn.cursor()
 
+    def table_columns(self, table):
+        """See Db.table_columns(). OBJECT_ID finds the table as a statement does: the names
+        compare by the database's collation, and one without a schema is looked for in the
+        user's own and then in dbo."""
+        self._table_name(table)
+        return self._column_names(self.query(
+            "SELECT name AS column_name FROM sys.columns WHERE object_id = OBJECT_ID(?) ORDER BY column_id", [table]))
+
     def supports_returning(self):
         """
         SQL Server returns written rows via the OUTPUT clause.

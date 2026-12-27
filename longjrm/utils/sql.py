@@ -108,6 +108,19 @@ def check_column_names(*name_lists):
                     f"names: use a plain name, a quoted name, or names joined by dots.")
 
 
+def name_parts(name):
+    """
+    The parts of a name joined by dots, each as ``(text, quoted)``, without its quotes:
+    ``dw."My Orders"`` is ``[("dw", False), ("My Orders", True)]``. An engine folds the
+    case of a part that is not quoted, and keeps one that is. ``ValueError`` for
+    anything that is not a name.
+    """
+    if not isinstance(name, str) or not _COLUMN_NAME.fullmatch(name):
+        raise ValueError(f"Not a name: {name!r:.200}")
+    return [(part[1:-1], True) if part[0] in '"`[' else (part, False)
+            for part in re.findall(_NAME_PART, name)]
+
+
 def inject_raw(sql, values, placeholder):
     """
     Render Raw expression values into a parameterized statement.
