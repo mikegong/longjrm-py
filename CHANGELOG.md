@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
 ### Added
 
 - **`table_columns(table)`** returns the names of a table's columns in their order, read from the database's catalog, and an empty list for a table that is not there, on every engine but `GenericDb`. A catalog shows a table to an account that holds any privilege on it, so a table the account may write and not read is found, where `SELECT * FROM t WHERE 1 = 0` fails just as it does for a missing one. The name is written as a statement would carry it, quoted or not.
