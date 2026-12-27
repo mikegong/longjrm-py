@@ -217,6 +217,8 @@ for row_num, row_dict, status in db.stream_query(sql, arr_values=None, max_error
 
 **Yields:** `tuple(row_number: int, row_data: dict, status: int)`
 
+On PostgreSQL the rows are fetched from a server-side cursor 1,000 at a time.
+
 ##### stream_query_batch()
 
 Stream results in batches.
@@ -226,6 +228,8 @@ for total_rows, batch, status in db.stream_query_batch(sql, arr_values=None,
                                                         batch_size=1000, max_error_count=0):
     process_batch(batch)  # batch is list of dicts
 ```
+
+`batch_size` is the length of the lists you get. It does not change how the rows are fetched, so a larger one does not read faster.
 
 ##### stream_insert()
 

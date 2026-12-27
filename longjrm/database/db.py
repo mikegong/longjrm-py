@@ -641,6 +641,16 @@ class Db(ABC):
         Execute query and stream results row by row using generator.
         This is memory-efficient for large result sets as it doesn't load all rows at once.
 
+        Design notes:
+            - The unit is one row, so that a row that cannot be read is counted, reported
+              and skipped on its own.
+            - There is no batch parameter on purpose. How many rows one round trip to the
+              server brings is the business of the cursor get_stream_cursor() returns, and
+              no caller has to know it. That cursor's fetchone() has to read ahead: where
+              the driver's own asks the server for every single row, the subclass supplies
+              one that does not (``_StreamCursor`` in postgres.py).
+            - For lists of rows instead of rows, see stream_query_batch().
+
         Args:
             sql: SQL statement to execute
             arr_values: values to bind to query (supports positional and named placeholders)
@@ -736,7 +746,16 @@ class Db(ABC):
     def stream_query_batch(self, sql, arr_values=None, *, batch_size=1000, max_error_count=0):
         """
         Execute query and stream results in batches (buckets) row by row using generator.
-        
+
+        Design notes:
+            - It is for a caller that works on a list of rows at a time. It groups what
+              stream_query() yields and reads nothing differently, so a caller that
+              handles single rows uses stream_query().
+            - ``batch_size`` is the length of the lists the caller gets, not the number of
+              rows fetched per round trip: a larger one does not make the reading faster.
+            - It is a method of its own because it yields lists where stream_query()
+              yields rows.
+
         Args:
             sql: SQL statement to execute
             arr_values: values to bind to query

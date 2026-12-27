@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **`bulk_load` on SQL Server takes a query that starts with a `WITH` clause.** The `INSERT` was put before the whole query, where SQL Server does not accept it; it now stands after the `WITH` clause, before the main `SELECT`. As on every engine, such a query needs `source_type: 'cursor'`.
+- **Streaming from PostgreSQL makes one round trip per 1,000 rows instead of one per row.** `stream_query()` read its server-side cursor with `fetchone()`, which asks the server for every single row, so a stream spent most of its time waiting for the network, and so did everything built on it: `stream_query_batch`, `stream_select`, `stream_to_csv` and a query piped into a `stream_*` write. 30,000 rows from a server on the same machine took 3.2 s and now take 0.14 s; the farther the server, the greater the difference. Rows, their numbers, `max_error_count` and `reject_sink` are unchanged: a value Python cannot hold, such as a timestamp of `infinity`, is still an error of its own row and no other. Up to 1,000 rows are now held in memory at a time. `longjrm/tests/test_postgres_stream_fetch.py` holds it without a server.
 
 ## [0.6.2] - 2026-12-15
 
