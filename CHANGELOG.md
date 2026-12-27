@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`bulk_load` on SQL Server takes a query that starts with a `WITH` clause.** The `INSERT` was put before the whole query, where SQL Server does not accept it; it now stands after the `WITH` clause, before the main `SELECT`. As on every engine, such a query needs `source_type: 'cursor'`.
+
 ## [0.6.2] - 2026-12-15
 
 ### Fixed
