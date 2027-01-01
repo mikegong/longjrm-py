@@ -236,7 +236,7 @@ The names of a table's or view's columns, in their order and in lower case; an e
 Stream results row by row (memory-efficient).
 
 ```python
-for row_num, row_dict, status in db.stream_query(sql, arr_values=None, max_error_count=0):
+for row_num, row_dict, status in db.stream_query(sql, arr_values=None, max_error_count=0, locking=False):
     if status == 0:
         process(row_dict)
 ```
@@ -244,6 +244,22 @@ for row_num, row_dict, status in db.stream_query(sql, arr_values=None, max_error
 **Yields:** `tuple(row_number: int, row_data: dict, status: int)`
 
 On PostgreSQL the rows are fetched from a server-side cursor 1,000 at a time.
+
+`locking=True` is for a statement that locks the rows it reads, such as
+`SELECT ... FOR UPDATE`. The stream then has to run inside a transaction and
+raises `ValueError` on a connection in autocommit mode, and it raises when its
+statement fails; see [Row Locks](database.md#row-locks).
+
+##### stream_select()
+
+The streaming counterpart of `select()`: the same arguments and the same SQL,
+read as `stream_query()` reads. `lock` and `lock_wait` in `options` lock the rows
+as in `select()`.
+
+```python
+for row_num, row_dict, status in db.stream_select(table, columns=None, where=None, options=None, max_error_count=0):
+    ...
+```
 
 ##### stream_query_batch()
 

@@ -25,8 +25,8 @@ class _StreamCursor:
 
     read_ahead = 1000
 
-    def __init__(self, conn, name):
-        self._cur = conn.cursor(name=name, row_factory=psycopg_rows.dict_row, withhold=True)
+    def __init__(self, conn, name, withhold=True):
+        self._cur = conn.cursor(name=name, row_factory=psycopg_rows.dict_row, withhold=withhold)
         self._rows = conn.cursor(row_factory=psycopg_rows.dict_row)
         self._fetch = psycopg_sql.SQL("FETCH FORWARD {} FROM {}").format(
             psycopg_sql.Literal(self.read_ahead), psycopg_sql.Identifier(name))
@@ -73,6 +73,14 @@ class PostgresDb(Db):
         # psycopg3: Server-side cursors are created by providing a name
         # withhold=True allows the cursor to survive commits
         return _StreamCursor(self.conn, cursor_name)
+
+    def _locking_stream_cursor(self, cursor_name='stream_cursor'):
+        """
+        A cursor that ends with its transaction. PostgreSQL refuses FOR UPDATE and
+        FOR SHARE in a WITH HOLD cursor, which is what get_stream_cursor() opens.
+        Here the rows are locked as they are fetched, ``read_ahead`` at a time.
+        """
+        return _StreamCursor(self.conn, cursor_name, withhold=False)
 
     def _lock_clauses(self, lock, wait, paged):
         return "", self._for_lock({"update": "for update", "no_key_update": "for no key update",

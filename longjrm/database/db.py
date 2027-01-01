@@ -612,10 +612,18 @@ class Db(ABC):
         ``lock`` and ``wait`` are validated (``_LOCKS``, ``_LOCK_WAITS``; ``wait``
         may be None); ``paged`` says whether the statement limits its rows. An
         engine without one of the locks raises ``ValueError`` for it. This default
-        is for the engines that have no row locks in a SELECT, or whose syntax has
-        not been checked: a statement that silently locks nothing is worse than none.
+        is for the engines that have no row locks in a SELECT: a statement that
+        silently locks nothing is worse than none.
         """
         raise NotImplementedError(f"select() cannot lock rows on {self.database_type}")
+
+    def _locking_stream_cursor(self):
+        """
+        The cursor of a stream whose statement locks rows (stream_query's
+        ``locking``). The stream cursor itself, except on an engine where that one
+        cannot carry row locks (PostgreSQL).
+        """
+        return self.get_stream_cursor()
 
     def _for_lock(self, strengths, lock, wait):
         """`` for update nowait``, the form most engines share. ``strengths``: lock -> its SQL on this engine."""
@@ -732,10 +740,19 @@ class Db(ABC):
             if cur:
                 cur.close()
 
-    def stream_query(self, sql, arr_values=None, *, max_error_count=0, reject_sink=None):
+    def stream_query(self, sql, arr_values=None, *, max_error_count=0, reject_sink=None, locking=False):
         """
         Execute query and stream results row by row using generator.
         This is memory-efficient for large result sets as it doesn't load all rows at once.
+
+        A statement that locks the rows it reads (``FOR UPDATE`` and the like) is
+        streamed with ``locking=True``; stream_select() does so for its ``lock``
+        option. Such a stream runs inside a transaction, because its locks end with
+        it: on a connection in autocommit mode it raises ``ValueError`` when it is
+        started, before the statement is sent. Its rows come through
+        ``_locking_stream_cursor()``, and a commit ends it. When its statement fails
+        it raises, as select() does: a statement that fails in a transaction fails
+        the transaction, and a status of -1 would let the caller carry on in it.
 
         Design notes:
             - The unit is one row, so that a row that cannot be read is counted, reported
@@ -754,6 +771,7 @@ class Db(ABC):
             reject_sink: optional callable(row_number, row, reason) invoked when a row
                 cannot be fetched. The row's data is unavailable at fetch failure, so the
                 payload is {}; the sink still records the reason. Must not raise.
+            locking: True for a statement that locks the rows it reads (see above)
 
         Yields:
             tuple of (row_number, row_dict, status):
@@ -768,6 +786,9 @@ class Db(ABC):
                 single ``(0, {}, -1)`` yield instead, per the streaming
                 partial-failure contract.
         """
+        if locking and self.get_autocommit():
+            raise ValueError("a stream that locks rows needs a transaction, because the locks end with it: "
+                             "run it inside pool.transaction() or after set_autocommit(False)")
         row_number = 0
         current_error_count = 0
         cur = None
@@ -776,7 +797,7 @@ class Db(ABC):
         try:
             try:
                 # Get stream cursor from subclass (PostgresDb/MySQLDb provide their specific cursor types)
-                cur = self.get_stream_cursor()
+                cur = self._locking_stream_cursor() if locking else self.get_stream_cursor()
 
                 # Prepare SQL with placeholder conversion and escaping
                 sql, processed_values = self._prepare_sql(sql, arr_values)
@@ -788,6 +809,8 @@ class Db(ABC):
                 logger.debug(f"Stream query executed: {sql}")
             except Exception as e:
                 logger.error(f'stream_query failed to execute: {e}', exc_info=True)
+                if locking:
+                    raise
                 if reject_sink is not None:
                     reject_sink(row_number, {}, f"stream_query setup failed: {e}")
                 yield row_number, {}, -1
@@ -1065,15 +1088,16 @@ class Db(ABC):
         _select_constructor, so the data_fetch_limit default still applies: pass
         options={"limit": 0} to stream an entire (large) table on purpose.
 
-        It does not lock rows, so ``lock`` raises ValueError: PostgreSQL opens no
-        WITH HOLD cursor for a locking select, and the failure would reach the
-        caller as a stream with no rows.
+        ``lock`` and ``lock_wait`` lock the rows as in select(). A row is locked no
+        later than it is handed to the caller; how far ahead of the caller the
+        engine locks is its own business. The stream then runs inside a transaction
+        and ends with it (see stream_query's ``locking``).
 
         Yields the same tuples as stream_query: (row_number, row_dict, status).
         """
-        if options and options.get('lock') is not None:
-            raise ValueError("stream_select cannot lock rows; use select")
         sql, arr_values = self._select_constructor(table, columns, where, options)
+        if options and options.get('lock') is not None:
+            return self.stream_query(sql, arr_values, max_error_count=max_error_count, locking=True)
         return self.stream_query(sql, arr_values, max_error_count=max_error_count)
 
     @rows_alias(record_count="rows_read", reject_count="rows_rejected")

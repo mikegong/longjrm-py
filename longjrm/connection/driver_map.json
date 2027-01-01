@@ -27,7 +27,8 @@
   "db2": {
     "dbapi": "ibm_db_dbi",
     "sa_dialect": "ibm_db_sa",
-    "sa_driver": null
+    "sa_driver": null,
+    "sa_database": "unused"
   },
   "oracle": {
     "dbapi": "oracledb",

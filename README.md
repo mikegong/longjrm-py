@@ -398,7 +398,8 @@ with pool.transaction() as tx:
                     {"order_by": ["id"], "limit": 1, "lock": "update", "lock_wait": "skip_locked"})
 ```
 
-Engines differ in which locks they have: see
+`stream_select` takes the same two options and streams the locked rows inside
+the transaction. Engines differ in which locks they have: see
 [docs/database.md → Row Locks](docs/database.md#row-locks).
 
 ### Streaming Export
