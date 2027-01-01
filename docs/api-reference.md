@@ -102,12 +102,15 @@ result = db.select(table, columns=None, where=None, options=None)
 | `table` | `str` | required | Table name |
 | `columns` | `list[str]` | `["*"]` | Columns to select |
 | `where` | `dict` | `None` | WHERE conditions |
-| `options` | `dict` | `None` | Query options: `group_by`, `order_by` (lists of SQL expressions), `limit`, `offset` (ints ≥ 0; SQL Server needs `order_by` with `offset`), `dynamic_param`. Omitted entirely, `limit` defaults to the configured `data_fetch_limit`. |
+| `options` | `dict` | `None` | Query options: `group_by`, `order_by` (lists of SQL expressions), `limit`, `offset` (ints ≥ 0; SQL Server needs `order_by` with `offset`), `lock` (`'update'`, `'no_key_update'`, `'share'`, `'key_share'`), `lock_wait` (`'nowait'`, `'skip_locked'`), `dynamic_param`. Omitted entirely, `limit` defaults to the configured `data_fetch_limit`. |
 
 `limit` and `offset` that are not non-negative ints raise `TypeError` / `ValueError`
 before the query runs. Only values in `where` are bound; the table, `columns`,
 `group_by`, `order_by` and the keys of `where` (column names and operators) are
 joined into the SQL as written — fill them from code, never from a request.
+
+`lock` locks the rows read until the transaction ends. Engines differ in which
+locks they have; see [Row Locks](database.md#row-locks).
 
 **Where Condition Formats:**
 ```python
@@ -233,7 +236,7 @@ The names of a table's or view's columns, in their order and in lower case; an e
 Stream results row by row (memory-efficient).
 
 ```python
-for row_num, row_dict, status in db.stream_query(sql, arr_values=None, max_error_count=0):
+for row_num, row_dict, status in db.stream_query(sql, arr_values=None, max_error_count=0, locking=False):
     if status == 0:
         process(row_dict)
 ```
@@ -241,6 +244,22 @@ for row_num, row_dict, status in db.stream_query(sql, arr_values=None, max_error
 **Yields:** `tuple(row_number: int, row_data: dict, status: int)`
 
 On PostgreSQL the rows are fetched from a server-side cursor 1,000 at a time.
+
+`locking=True` is for a statement that locks the rows it reads, such as
+`SELECT ... FOR UPDATE`. The stream then has to run inside a transaction and
+raises `ValueError` on a connection in autocommit mode, and it raises when its
+statement fails; see [Row Locks](database.md#row-locks).
+
+##### stream_select()
+
+The streaming counterpart of `select()`: the same arguments and the same SQL,
+read as `stream_query()` reads. `lock` and `lock_wait` in `options` lock the rows
+as in `select()`.
+
+```python
+for row_num, row_dict, status in db.stream_select(table, columns=None, where=None, options=None, max_error_count=0):
+    ...
+```
 
 ##### stream_query_batch()
 

@@ -17,6 +17,7 @@ class DriverInfo:
     dbapi: Optional[str] = None        # e.g. "psycopg", "pymysql"
     sa_dialect: Optional[str] = None   # e.g. "postgresql", "mysql", "sqlite"
     sa_driver: Optional[str] = None    # e.g. "psycopg", "pymysql" (None for sqlite)
+    sa_database: Optional[str] = None  # a name for the URL where the dialect refuses one without a database; never connected to
 
 @lru_cache(maxsize=1)
 def load_driver_map(extra_path: Optional[str] = None) -> Dict[str, DriverInfo]:
@@ -39,6 +40,7 @@ def load_driver_map(extra_path: Optional[str] = None) -> Dict[str, DriverInfo]:
             dbapi=v.get("dbapi"),
             sa_dialect=v.get("sa_dialect"),
             sa_driver=v.get("sa_driver"),
+            sa_database=v.get("sa_database"),
         )
     return out
 
@@ -47,7 +49,8 @@ def sa_minimal_url(db_type: str, *, override_driver: Optional[str] = None) -> st
     if not info or not info.sa_dialect:
         raise ValueError(f"No SQLAlchemy dialect for type={db_type!r}")
     driver = override_driver if override_driver is not None else info.sa_driver
-    return f"{info.sa_dialect}+{driver}://" if driver else f"{info.sa_dialect}://"
+    url = f"{info.sa_dialect}+{driver}://" if driver else f"{info.sa_dialect}://"
+    return f"{url}/{info.sa_database}" if info.sa_database else url
 
 def fix_ibm_db_dll() -> None:
     """

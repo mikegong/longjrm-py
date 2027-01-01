@@ -213,6 +213,18 @@ class SqlServerDb(Db):
             raise ValueError("SQL Server requires order_by when offset is given")
         return "", self._fetch_first_clause(limit, offset)
 
+    def _lock_clauses(self, lock, wait, paged):
+        """
+        SQL Server locks through table hints. REPEATABLEREAD holds the shared lock
+        on the rows read until the transaction ends; HOLDLOCK would lock the key
+        range as well, and READPAST is refused with it.
+        """
+        hints = {"update": "updlock", "share": "repeatableread"}
+        if lock not in hints:
+            raise ValueError(f"{self.database_type} has no row lock {lock!r}; it has {', '.join(hints)}")
+        wait_hint = {None: "", "nowait": ", nowait", "skip_locked": ", readpast"}[wait]
+        return f" with ({hints[lock]}, rowlock{wait_hint})", ""
+
     def _savepoint_sql(self, name):
         """SQL Server spells savepoints SAVE TRANSACTION / ROLLBACK TRANSACTION, and has no release."""
         return f"SAVE TRANSACTION {name}"

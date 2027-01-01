@@ -185,8 +185,10 @@ to be misunderstood.
 Missing any of these gives a `TypeError` at instantiation, not at
 import — easy to miss in a quick smoke test. SQL dialect tweaks live in
 narrow hooks, not in overrides of whole statements: `_paging_clauses()` for
-how a select limits rows (the statement itself is assembled once in
-`_construct_select_sql()`), `_construct_insert_sql()` /
+how a select limits rows and `_lock_clauses()` for how it locks them (the
+statement itself is assembled once in `_construct_select_sql()`),
+`_locking_stream_cursor()` for the cursor a locking stream reads through,
+`_construct_insert_sql()` /
 `_construct_update_sql()` for returning written rows, and class attributes
 such as `_limit_all` or the `_merge_select_*` family for single-value
 differences.

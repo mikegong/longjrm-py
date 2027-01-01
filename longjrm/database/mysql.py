@@ -9,13 +9,33 @@ import pymysql
 import json
 
 
+class _StreamCursor(pymysql.cursors.SSDictCursor):
+    """An unbuffered cursor that raises when its rows were thrown away.
+
+    MySQL sends one result at a time on a connection. When the connection runs
+    another statement before this cursor is read to its end, PyMySQL reads the
+    rows still to come and drops them, with a warning, and fetchone() reports the
+    end: the stream would stop early and look complete. The connection's current
+    result is no longer this cursor's then, which is also how PyMySQL itself tells
+    in SSCursor.close().
+    """
+
+    def fetchone(self):
+        if self._result is not self.connection._result:
+            raise pymysql.err.ProgrammingError(
+                "this connection ran another statement while the stream was being read, and the rest of the "
+                "stream's rows are lost: MySQL runs one statement at a time on a connection. Read the stream "
+                "to its end first, or give the other statements a connection of their own")
+        return super().fetchone()
+
+
 class MySQLDb(Db):
     """
     MySQL-specific database implementation.
     
     Overrides:
     - get_cursor(): DictCursor for dictionary-style row access
-    - get_stream_cursor(): SSDictCursor for memory-efficient streaming
+    - get_stream_cursor(): an unbuffered cursor for memory-efficient streaming
     - supports_returning(): MySQL doesn't support RETURNING clause
     """
 
@@ -31,9 +51,14 @@ class MySQLDb(Db):
         return self.conn.cursor(pymysql.cursors.DictCursor)
     
     def get_stream_cursor(self, cursor_name='stream_cursor'):
-        """Get a MySQL SSDictCursor for memory-efficient streaming."""
-        return self.conn.cursor(pymysql.cursors.SSDictCursor)
+        """An unbuffered cursor: the rows come from the server as they are read."""
+        return self.conn.cursor(_StreamCursor)
     
+    def _lock_clauses(self, lock, wait, paged):
+        """MySQL 8 spells the shared lock FOR SHARE; MariaDB only knows LOCK IN SHARE MODE."""
+        share = "lock in share mode" if self.database_type == "mariadb" else "for share"
+        return "", self._for_lock({"update": "for update", "share": share}, lock, wait)
+
     def _build_upsert_clause(self, key_columns, update_columns, for_values=True):
         """
         Build MySQL ON DUPLICATE KEY UPDATE clause for UPSERT operations.

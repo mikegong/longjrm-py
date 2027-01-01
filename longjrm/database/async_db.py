@@ -219,10 +219,13 @@ class AsyncDb:
     # the more idiomatic shape: ``async for r in db.stream_query(...):`` —
     # so these are regular methods returning the async generator directly.
     # ------------------------------------------------------------------
-    def stream_query(self, sql, arr_values=None, *, max_error_count=0) -> AsyncIterator:
+    def stream_query(self, sql, arr_values=None, *, max_error_count=0, locking=False) -> AsyncIterator:
         """Async-iterate rows from a query without buffering the whole result.
 
         Yields the same tuples as ``Db.stream_query``: ``(row_number, row_dict, status)``.
+
+        ``locking=True`` is for a statement that locks the rows it reads; see
+        ``Db.stream_query``.
 
         Usage:
             async for row_num, row, status in db.stream_query(
@@ -230,7 +233,8 @@ class AsyncDb:
             ):
                 ...
         """
-        gen = self._sync.stream_query(sql, arr_values, max_error_count=max_error_count)
+        gen = self._sync.stream_query(sql, arr_values, max_error_count=max_error_count,
+                                      **({"locking": True} if locking else {}))
         return _aiter_in_thread(gen, self._lock)
 
     def stream_query_batch(
@@ -245,7 +249,8 @@ class AsyncDb:
     def stream_select(self, table, columns=None, where=None, options=None, *, max_error_count=0) -> AsyncIterator:
         """Async-iterate a SELECT without buffering -- the streaming counterpart of
         select(). Same SQL as select() (data_fetch_limit default applies; pass
-        options={"limit": 0} to stream all). Yields (row_number, row_dict, status)."""
+        options={"limit": 0} to stream all), row locks included: with ``lock`` the
+        stream runs inside a transaction. Yields (row_number, row_dict, status)."""
         gen = self._sync.stream_select(
             table, columns=columns, where=where, options=options,
             max_error_count=max_error_count)

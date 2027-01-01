@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-01
+
+### Added
+
+- **`select()` can lock the rows it reads.** `options={"lock": "update"}` sends `SELECT ... FOR UPDATE`; the other locks are `no_key_update`, `share` and `key_share`. `lock_wait` says what to do about a row another transaction holds: `nowait` fails, `skip_locked` leaves it out. PostgreSQL has all of them; MySQL, MariaDB, SQL Server and Db2 have `update` and `share`, Oracle has `update`, each in its own spelling. A lock the engine does not have raises `ValueError`; SQLite, Spark and `GenericDb` raise `NotImplementedError`. Both options are written into the SQL text, so nothing but the listed words is accepted. `AsyncDb.select` takes them too. A select without `lock` renders the same SQL as before. `longjrm/tests/test_select_lock.py` holds the statements without a server; `longjrm/tests/select_lock_test.py` holds the locks against live servers, and has passed on PostgreSQL 17, MySQL 8.4, MariaDB 11.4, Oracle 23.26 (26ai Free), SQL Server 2022 and Db2 12.1.
+- **`stream_select()` locks rows too**, with the same two options, for rows that are too many to hold at once. A locking stream runs inside a transaction, because the locks end with it: on a connection in autocommit mode it raises `ValueError` when it is started, before the statement is sent. When its statement fails, a refused `nowait` for one, it raises as `select()` does, where other streams yield a status of -1. A hand-written locking statement streams with `stream_query(sql, values, locking=True)`. PostgreSQL needs to be told, since it reads other streams through a `WITH HOLD` cursor, which refuses `FOR UPDATE`; a subclass names the cursor in `_locking_stream_cursor()`. See [Row Locks](docs/database.md#row-locks) for what each engine lets the connection do while the stream is open.
+
+### Fixed
+
+- **A stream from MySQL or MariaDB ended early, and looked complete, when its connection ran another statement before the stream was read to the end.** MySQL sends one result at a time on a connection. PyMySQL reads the rows still to come and drops them, with a warning, and the stream's next fetch reported the end: `for row in db.stream_query(...): db.update(...)` on one connection changed the first row and stopped. The stream now raises `pymysql.err.ProgrammingError` at its next row.
+- **A Db2 pool on the SQLAlchemy backend could not be built with ibm_db_sa 0.5.1**, which refuses an engine URL without a database: `ValueError: the engine URL ... does not specify a database`. The URL only names the dialect, since the connections come from LongJRM's own connector, so Db2's now carries a name that nothing connects to (`sa_database` in `driver_map.json`).
+
 ## [0.7.0] - 2026-12-27
 
 ### Added

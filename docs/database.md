@@ -204,6 +204,8 @@ db_target.stream_insert(source, "users_copy", commit_count=10000)
 
 On SQLite, read the source to the end first (`list(source)`): its file lock lets no other connection commit while a read cursor is still open, and the write fails with `database is locked`.
 
+MySQL, MariaDB and SQL Server run one statement at a time on a connection: until a stream is read to its end, the connection it reads from can run nothing else. Give the other statements a connection of their own, as above, or read the stream to its end first. A statement sent in between raises on SQL Server. On MySQL and MariaDB it runs, the driver throws away the rows the stream had still to bring, and the stream raises at its next row; before 0.8.0 it ended there as if it were complete.
+
 #### Stream Query Results
 
 ```python
@@ -502,6 +504,8 @@ result = db.select(
 | `order_by` | list of SQL expressions | |
 | `limit` | int ≥ 0 | `0` means no limit. Leaving `options` out altogether applies the configured `data_fetch_limit`; passing `options` without `limit` does not. |
 | `offset` | int ≥ 0 | Rows to skip. SQL Server requires `order_by` with it; Spark needs 3.4+. |
+| `lock` | `'update'`, `'no_key_update'`, `'share'`, `'key_share'` | Lock the rows read until the transaction ends. See [Row Locks](#row-locks). |
+| `lock_wait` | `'nowait'`, `'skip_locked'` | What to do about a row another transaction holds. Without it the statement waits. Needs `lock`. |
 | `dynamic_param` | `'N'` | Inline WHERE values instead of binding them. |
 
 Each engine gets its own row-limiting syntax: `LIMIT n OFFSET m` (PostgreSQL,
@@ -521,6 +525,83 @@ bound" LIMIT.
 > as the GraphQL-style examples below do. The keys of `data` are checked:
 > `insert`, `update` and `merge` refuse one that is not a column name (see
 > [A data key is always a column name](#a-data-key-is-always-a-column-name)).
+
+### Row Locks
+
+`lock` locks the rows a select reads, so that what you decide from them still
+holds when you write:
+
+```python
+with pool.transaction() as tx:
+    db = get_db(tx.client)
+    rows = db.select("accounts", ["id", "balance"], {"id": 7}, {"lock": "update"})["data"]
+    if rows and rows[0]["balance"] >= 100:
+        db.update("accounts", {"balance": Raw("balance - 100")}, {"id": 7})
+
+# A queue: each worker takes the next job nobody holds
+db.select("jobs", ["id"], {"taken_at": None},
+          {"order_by": ["id"], "limit": 1, "lock": "update", "lock_wait": "skip_locked"})
+```
+
+**Use it inside a transaction.** The lock ends with the transaction. On a
+connection in autocommit mode, which is how the pool hands one out, that is the
+end of the select itself, and the lock protects nothing. `select()` does not
+check this; a locking stream does, see [below](#locking-while-streaming).
+
+| Engine | `lock` | `lock_wait` |
+|---|---|---|
+| PostgreSQL | `update`, `no_key_update`, `share`, `key_share` | both |
+| MySQL 8 | `update`, `share` | both |
+| MariaDB | `update`, `share` (sent as `LOCK IN SHARE MODE`; the database type must be `mariadb`) | both |
+| Oracle | `update`; not together with `limit` or `offset` | both |
+| SQL Server | `update`, `share`, sent as table hints with `ROWLOCK` | both, sent as `NOWAIT` and `READPAST` |
+| Db2 | `update`, `share`, sent as `WITH RS USE AND KEEP UPDATE LOCKS` and `... SHARE LOCKS` | both, sent as `NOWAIT` (Db2 11.5.6 and later) and `SKIP LOCKED DATA` |
+| SQLite, Spark, `GenericDb` | none | none |
+
+- A lock the engine does not have raises `ValueError`, and an engine with none
+  raises `NotImplementedError`, before the query runs.
+- Older servers that lack `NOWAIT` or `SKIP LOCKED` refuse the statement.
+- On Db2 and SQL Server a `share` lock can be taken on a row another transaction
+  holds an `update` lock on, and the other way round; two `update` locks exclude
+  each other. On PostgreSQL, MySQL and MariaDB `update` excludes `share` as well.
+- A refused `nowait` fails the statement. On Db2 it is SQL0911N, and Db2 rolls
+  the whole transaction back with it: what the transaction wrote before is gone.
+- Every engine in the table has been run against a live server, with
+  `longjrm/tests/select_lock_test.py`: PostgreSQL 17, MySQL 8.4, MariaDB 11.4,
+  Oracle 23.26 (26ai Free), SQL Server 2022 and Db2 12.1.
+
+#### Locking while streaming
+
+`stream_select` takes `lock` and `lock_wait` as `select` does, for rows that are
+too many to hold at once:
+
+```python
+with pool.transaction() as tx:
+    db = get_db(tx.client)
+    for _, job, status in db.stream_select("jobs", ["id"], {"taken_at": None},
+                                           {"limit": 0, "lock": "update", "lock_wait": "skip_locked"}):
+        db.update("jobs", {"taken_at": Raw("CURRENT_TIMESTAMP")}, {"id": job["id"]})
+```
+
+- **It runs inside a transaction.** On a connection in autocommit mode the stream
+  raises `ValueError` when it is started, before the statement is sent.
+- **It raises when its statement fails**, a refused `nowait` for one, as
+  `select()` does. Other streams report that as one row with a status of -1.
+- **A row is locked no later than it is handed to you.** How far ahead the engine
+  locks is its own business: PostgreSQL locks the rows as it fetches them, 1,000
+  at a time, and Oracle locks them all when the statement is run.
+- **Commit after the stream is read to its end.** A commit releases the locks,
+  those of the rows still to come included, and on PostgreSQL it closes the
+  cursor: the next fetch fails.
+- **Whether the connection can write while it streams is the engine's.**
+  PostgreSQL, Oracle and Db2 can, as above. MySQL, MariaDB and SQL Server run one
+  statement at a time on a connection: read the rows first
+  (`rows = list(stream)`), then write. A write sent in between
+  [raises](#4-streaming-operations) and the transaction is rolled back.
+- A hand-written statement that locks rows streams the same way with
+  `stream_query(sql, values, locking=True)`. PostgreSQL needs to be told: it
+  reads every other stream through a `WITH HOLD` cursor, which refuses
+  `FOR UPDATE`.
 
 ### Database-Specific Select Examples
 

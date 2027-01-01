@@ -48,6 +48,17 @@ class Db2Db(Db):
         """Db2 limits rows with OFFSET ... ROWS FETCH FIRST ... ROWS ONLY (LIMIT is not standard Db2 SQL)."""
         return "", self._fetch_first_clause(limit, offset)
 
+    def _lock_clauses(self, lock, wait, paged):
+        """
+        Db2 keeps a lock on the rows a select reads when its isolation clause asks
+        for one: read stability, and the lock to take and keep. The clause follows
+        the row limit, and what to do about a row someone else holds follows the
+        clause (NOWAIT since Db2 11.5.6).
+        """
+        kept = self._for_lock({"update": "with rs use and keep update locks",
+                               "share": "with rs use and keep share locks"}, lock, None)
+        return "", kept + {None: "", "nowait": " nowait", "skip_locked": " skip locked data"}[wait]
+
     def _savepoint_sql(self, name):
         """Db2 requires the cursor-retention clause on SAVEPOINT."""
         return f"SAVEPOINT {name} ON ROLLBACK RETAIN CURSORS"
