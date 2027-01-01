@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-01
+
 ### Added
 
 - **`select()` can lock the rows it reads.** `options={"lock": "update"}` sends `SELECT ... FOR UPDATE`; the other locks are `no_key_update`, `share` and `key_share`. `lock_wait` says what to do about a row another transaction holds: `nowait` fails, `skip_locked` leaves it out. PostgreSQL has all of them; MySQL, MariaDB, SQL Server and Db2 have `update` and `share`, Oracle has `update`, each in its own spelling. A lock the engine does not have raises `ValueError`; SQLite, Spark and `GenericDb` raise `NotImplementedError`. Both options are written into the SQL text, so nothing but the listed words is accepted. `AsyncDb.select` takes them too. A select without `lock` renders the same SQL as before. `longjrm/tests/test_select_lock.py` holds the statements without a server; `longjrm/tests/select_lock_test.py` holds the locks against live servers, and has passed on PostgreSQL 17, MySQL 8.4, MariaDB 11.4, Oracle 23.26 (26ai Free), SQL Server 2022 and Db2 12.1.
