@@ -386,6 +386,21 @@ against `None`; any other operator with `None` raises `ValueError`. See
 [docs/database.md](docs/database.md#where-conditions) for the full condition
 reference (comprehensive form, inline/`dynamic_param`, all operators).
 
+### Row Locks
+
+`lock` in a select's options locks the rows it reads until the transaction ends;
+`lock_wait` says what to do about a row someone else holds:
+
+```python
+with pool.transaction() as tx:
+    db = get_db(tx.client)
+    job = db.select("jobs", ["id"], {"taken_at": None},
+                    {"order_by": ["id"], "limit": 1, "lock": "update", "lock_wait": "skip_locked"})
+```
+
+Engines differ in which locks they have: see
+[docs/database.md → Row Locks](docs/database.md#row-locks).
+
 ### Streaming Export
 
 ```python

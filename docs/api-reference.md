@@ -102,12 +102,15 @@ result = db.select(table, columns=None, where=None, options=None)
 | `table` | `str` | required | Table name |
 | `columns` | `list[str]` | `["*"]` | Columns to select |
 | `where` | `dict` | `None` | WHERE conditions |
-| `options` | `dict` | `None` | Query options: `group_by`, `order_by` (lists of SQL expressions), `limit`, `offset` (ints ≥ 0; SQL Server needs `order_by` with `offset`), `dynamic_param`. Omitted entirely, `limit` defaults to the configured `data_fetch_limit`. |
+| `options` | `dict` | `None` | Query options: `group_by`, `order_by` (lists of SQL expressions), `limit`, `offset` (ints ≥ 0; SQL Server needs `order_by` with `offset`), `lock` (`'update'`, `'no_key_update'`, `'share'`, `'key_share'`), `lock_wait` (`'nowait'`, `'skip_locked'`), `dynamic_param`. Omitted entirely, `limit` defaults to the configured `data_fetch_limit`. |
 
 `limit` and `offset` that are not non-negative ints raise `TypeError` / `ValueError`
 before the query runs. Only values in `where` are bound; the table, `columns`,
 `group_by`, `order_by` and the keys of `where` (column names and operators) are
 joined into the SQL as written — fill them from code, never from a request.
+
+`lock` locks the rows read until the transaction ends. Engines differ in which
+locks they have; see [Row Locks](database.md#row-locks).
 
 **Where Condition Formats:**
 ```python

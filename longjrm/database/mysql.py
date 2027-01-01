@@ -34,6 +34,11 @@ class MySQLDb(Db):
         """Get a MySQL SSDictCursor for memory-efficient streaming."""
         return self.conn.cursor(pymysql.cursors.SSDictCursor)
     
+    def _lock_clauses(self, lock, wait, paged):
+        """MySQL 8 spells the shared lock FOR SHARE; MariaDB only knows LOCK IN SHARE MODE."""
+        share = "lock in share mode" if self.database_type == "mariadb" else "for share"
+        return "", self._for_lock({"update": "for update", "share": share}, lock, wait)
+
     def _build_upsert_clause(self, key_columns, update_columns, for_values=True):
         """
         Build MySQL ON DUPLICATE KEY UPDATE clause for UPSERT operations.

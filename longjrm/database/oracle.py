@@ -101,6 +101,13 @@ class OracleDb(Db):
         """Oracle (12c+) limits rows with OFFSET ... ROWS FETCH FIRST ... ROWS ONLY."""
         return "", self._fetch_first_clause(limit, offset)
 
+    def _lock_clauses(self, lock, wait, paged):
+        """Oracle has the one lock, and refuses it together with row limiting."""
+        suffix = self._for_lock({"update": "for update"}, lock, wait)
+        if paged:
+            raise ValueError("Oracle cannot lock rows in a select with limit or offset")
+        return "", suffix
+
     def _release_savepoint_sql(self, name):
         """Oracle has no RELEASE SAVEPOINT; a savepoint lasts until the transaction ends."""
         return None

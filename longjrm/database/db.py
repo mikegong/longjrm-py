@@ -113,6 +113,21 @@ def _row_count(name, value):
     return count
 
 
+_LOCKS = ("update", "no_key_update", "share", "key_share")
+_LOCK_WAITS = ("nowait", "skip_locked")
+
+
+def _one_of(name, value, allowed):
+    """Validate an option that is written into the SQL text as a keyword; ``None`` reads as not given."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a string, got {type(value).__name__}")
+    if value not in allowed:
+        raise ValueError(f"{name} must be one of {', '.join(allowed)}, got {value!r}")
+    return value
+
+
 def _sql_list(name, value):
     """Validate a list of SQL fragments (``group_by``, ``order_by``, ``return_columns``).
 
@@ -501,6 +516,12 @@ class Db(ABC):
                     altogether, the configured ``data_fetch_limit`` applies.
             offset: int >= 0; rows to skip. SQL Server requires ``order_by``
                     with it; Spark needs 3.4+.
+            lock:   row lock on the rows read, held until the transaction ends:
+                    'update', 'no_key_update', 'share' or 'key_share'. Which of
+                    them an engine has differs; see docs/database.md.
+            lock_wait: what to do about a row another transaction holds:
+                    'nowait' fails, 'skip_locked' leaves it out. Without it the
+                    statement waits. Needs ``lock``.
             dynamic_param: 'N' inlines WHERE values instead of binding them.
 
         ``columns``, ``group_by`` and ``order_by`` are SQL written by the calling
@@ -535,21 +556,28 @@ class Db(ABC):
         str_order = ' order by ' + ', '.join(order_by) if order_by else ''
         limit = _row_count('limit', options.get('limit'))
         offset = _row_count('offset', options.get('offset'))
+        lock = _one_of('lock', options.get('lock'), _LOCKS)
+        lock_wait = _one_of('lock_wait', options.get('lock_wait'), _LOCK_WAITS)
+        if lock_wait and not lock:
+            raise ValueError("lock_wait needs lock")
 
         select_query = self._construct_select_sql(table, str_column, str_where, str_group, str_order,
-                                                  limit, offset)
+                                                  limit, offset, lock, lock_wait)
         return select_query, arr_values
 
-    def _construct_select_sql(self, table, str_column, str_where, str_group, str_order, limit, offset):
+    def _construct_select_sql(self, table, str_column, str_where, str_group, str_order, limit, offset,
+                              lock=None, lock_wait=None):
         """
         Construct final SELECT SQL string.
 
         The statement is the same on every engine except for how rows are
-        limited, which is the one dialect hook: override ``_paging_clauses``,
-        not this method.
+        limited and how they are locked, which are the two dialect hooks:
+        override ``_paging_clauses`` and ``_lock_clauses``, not this method.
         """
         prefix, suffix = self._paging_clauses(limit, offset, ordered=bool(str_order))
-        return f"select {prefix}{str_column} from {table}{str_where}{str_group}{str_order}{suffix}"
+        hint, lock_suffix = self._lock_clauses(lock, lock_wait, paged=bool(limit or offset)) if lock else ("", "")
+        return (f"select {prefix}{str_column} from {table}{hint}{str_where}{str_group}{str_order}"
+                f"{suffix}{lock_suffix}")
 
     # Engines whose LIMIT cannot be left out when OFFSET is given set this to
     # their "no upper bound" value (MySQL, SQLite).
@@ -575,6 +603,25 @@ class Db(ABC):
         """SQL:2008 row limiting, ``OFFSET m ROWS FETCH FIRST n ROWS ONLY``, either part optional."""
         return ((f" OFFSET {offset} ROWS" if offset else "")
                 + (f" FETCH FIRST {limit} ROWS ONLY" if limit else ""))
+
+    def _lock_clauses(self, lock, wait, paged):
+        """
+        Row-locking SQL of a select, as ``(hint, suffix)``: ``hint`` goes right
+        after the table name, ``suffix`` at the very end, after the row limit.
+
+        ``lock`` and ``wait`` are validated (``_LOCKS``, ``_LOCK_WAITS``; ``wait``
+        may be None); ``paged`` says whether the statement limits its rows. An
+        engine without one of the locks raises ``ValueError`` for it. This default
+        is for the engines that have no row locks in a SELECT, or whose syntax has
+        not been checked: a statement that silently locks nothing is worse than none.
+        """
+        raise NotImplementedError(f"select() cannot lock rows on {self.database_type}")
+
+    def _for_lock(self, strengths, lock, wait):
+        """`` for update nowait``, the form most engines share. ``strengths``: lock -> its SQL on this engine."""
+        if lock not in strengths:
+            raise ValueError(f"{self.database_type} has no row lock {lock!r}; it has {', '.join(strengths)}")
+        return f" {strengths[lock]}" + (f" {wait.replace('_', ' ')}" if wait else "")
 
     def _prepare_sql(self, sql, arr_values):
         """
@@ -1018,8 +1065,14 @@ class Db(ABC):
         _select_constructor, so the data_fetch_limit default still applies: pass
         options={"limit": 0} to stream an entire (large) table on purpose.
 
+        It does not lock rows, so ``lock`` raises ValueError: PostgreSQL opens no
+        WITH HOLD cursor for a locking select, and the failure would reach the
+        caller as a stream with no rows.
+
         Yields the same tuples as stream_query: (row_number, row_dict, status).
         """
+        if options and options.get('lock') is not None:
+            raise ValueError("stream_select cannot lock rows; use select")
         sql, arr_values = self._select_constructor(table, columns, where, options)
         return self.stream_query(sql, arr_values, max_error_count=max_error_count)
 

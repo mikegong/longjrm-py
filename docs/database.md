@@ -502,6 +502,8 @@ result = db.select(
 | `order_by` | list of SQL expressions | |
 | `limit` | int ≥ 0 | `0` means no limit. Leaving `options` out altogether applies the configured `data_fetch_limit`; passing `options` without `limit` does not. |
 | `offset` | int ≥ 0 | Rows to skip. SQL Server requires `order_by` with it; Spark needs 3.4+. |
+| `lock` | `'update'`, `'no_key_update'`, `'share'`, `'key_share'` | Lock the rows read until the transaction ends. See [Row Locks](#row-locks). |
+| `lock_wait` | `'nowait'`, `'skip_locked'` | What to do about a row another transaction holds. Without it the statement waits. Needs `lock`. |
 | `dynamic_param` | `'N'` | Inline WHERE values instead of binding them. |
 
 Each engine gets its own row-limiting syntax: `LIMIT n OFFSET m` (PostgreSQL,
@@ -521,6 +523,45 @@ bound" LIMIT.
 > as the GraphQL-style examples below do. The keys of `data` are checked:
 > `insert`, `update` and `merge` refuse one that is not a column name (see
 > [A data key is always a column name](#a-data-key-is-always-a-column-name)).
+
+### Row Locks
+
+`lock` locks the rows a select reads, so that what you decide from them still
+holds when you write:
+
+```python
+with pool.transaction() as tx:
+    db = get_db(tx.client)
+    rows = db.select("accounts", ["id", "balance"], {"id": 7}, {"lock": "update"})["data"]
+    if rows and rows[0]["balance"] >= 100:
+        db.update("accounts", {"balance": Raw("balance - 100")}, {"id": 7})
+
+# A queue: each worker takes the next job nobody holds
+db.select("jobs", ["id"], {"taken_at": None},
+          {"order_by": ["id"], "limit": 1, "lock": "update", "lock_wait": "skip_locked"})
+```
+
+**Use it inside a transaction.** The lock ends with the transaction. On a
+connection in autocommit mode, which is how the pool hands one out, that is the
+end of the select itself, and the lock protects nothing. LongJRM does not check
+this.
+
+| Engine | `lock` | `lock_wait` |
+|---|---|---|
+| PostgreSQL | `update`, `no_key_update`, `share`, `key_share` | both |
+| MySQL 8 | `update`, `share` | both |
+| MariaDB | `update`, `share` (sent as `LOCK IN SHARE MODE`; the database type must be `mariadb`) | both |
+| Oracle | `update`; not together with `limit` or `offset` | both |
+| SQL Server | `update`, `share`, sent as table hints with `ROWLOCK` | both, sent as `NOWAIT` and `READPAST` |
+| Db2, SQLite, Spark, `GenericDb` | none | none |
+
+- A lock the engine does not have raises `ValueError`, and an engine with none
+  raises `NotImplementedError`, before the query runs. Db2 has locking clauses,
+  which LongJRM does not write yet; use `query()` there.
+- Older servers that lack `NOWAIT` or `SKIP LOCKED` refuse the statement.
+- Only PostgreSQL has been run against a live server
+  (`longjrm/tests/select_lock_test.py`). The other engines follow their manuals.
+- `stream_select` does not lock and raises `ValueError` for `lock`.
 
 ### Database-Specific Select Examples
 

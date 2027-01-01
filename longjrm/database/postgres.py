@@ -74,6 +74,10 @@ class PostgresDb(Db):
         # withhold=True allows the cursor to survive commits
         return _StreamCursor(self.conn, cursor_name)
 
+    def _lock_clauses(self, lock, wait, paged):
+        return "", self._for_lock({"update": "for update", "no_key_update": "for no key update",
+                                   "share": "for share", "key_share": "for key share"}, lock, wait)
+
     def table_columns(self, table):
         """See Db.table_columns(). to_regclass finds the table as a statement does: by the
         search path, temporary tables included."""
